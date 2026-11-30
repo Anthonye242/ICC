@@ -1,0 +1,276 @@
+//@version=5
+// ICC - Indication, Correction, Continuation
+//
+// TradingView port of the rules in docs/ICC_RULEBOOK.md (same logic as icc/engine.py).
+// Put it on a 1H chart with the setup timeframe left at 4H. It works on closed bars only.
+//
+//   Indication   : price breaks the latest setup-timeframe swing high / low. No trade here.
+//   Correction   : price pulls back. The setup dies if price goes through the "creator"
+//                  (the low that launched an up-break, the high that launched a down-break).
+//   Continuation : a chart bar closes back through the indication level and through the
+//                  correction's last swing. That close is the entry.
+//   Stop         : beyond the correction extreme.   Target: the indication extreme.
+//
+// Alerts: create an alert on this indicator and choose "Any alert() function call" to get
+// messages with prices, or pick one of the named conditions.
+indicator("ICC - Indication, Correction, Continuation", shorttitle="ICC", overlay=true, max_labels_count=300)
+
+// ---------------------------------------------------------------- inputs
+setupTf     = input.timeframe("240", "Setup timeframe (where the ICC is read)")
+setupN      = input.int(3, "Setup swing size (bars each side)", minval=1)
+entryN      = input.int(2, "Entry swing size (chart bars each side)", minval=1)
+breakMode   = input.string("wick", "Indication breakout by", options=["wick", "close"])
+minRetrace  = input.float(0.25, "Correction: min pullback, fraction of the leg", minval=0, step=0.05)
+minPullAtr  = input.float(1.0, "Correction: min pullback, setup-timeframe ATRs", minval=0, step=0.1)
+minCorrBars = input.int(2, "Min chart bars in correction before an entry", minval=0)
+trigMode    = input.string("structure", "Entry trigger", options=["structure", "reclaim", "either"])
+stopMode    = input.string("correction", "Stop reference", options=["correction", "creator"])
+stopBufAtr  = input.float(0.1, "Stop buffer, chart ATRs", minval=0, step=0.05)
+minRR       = input.float(1.0, "Min reward:risk to the target", minval=0, step=0.1)
+maxBars     = input.int(240, "Drop a setup after this many chart bars", minval=10)
+showLevels  = input.bool(true, "Draw setup and trade levels")
+
+// ---------------------------------------------------------------- setup-timeframe data
+// Every value comes from the last CLOSED setup-timeframe bar, so nothing repaints.
+phRaw = ta.pivothigh(high, setupN, setupN)
+plRaw = ta.pivotlow(low, setupN, setupN)
+[hPH, hPL, hLowAfter, hHighAfter, hAtr, hClose] = request.security(syminfo.tickerid, setupTf, [phRaw[1], plRaw[1], ta.lowest(low, setupN)[1], ta.highest(high, setupN)[1], ta.atr(14)[1], close[1]], lookahead=barmerge.lookahead_on)
+newHtf = ta.change(time(setupTf)) != 0
+
+var float refHi   = na   // latest unbroken setup-timeframe swing high
+var float refLo   = na
+var float sinceLo = na   // lowest low since refHi formed: the creator of an up-break
+var float sinceHi = na
+
+if newHtf
+    if not na(hPH)
+        refHi   := hPH
+        sinceLo := hLowAfter
+    if not na(hPL)
+        refLo   := hPL
+        sinceHi := hHighAfter
+sinceLo := na(sinceLo) ? low : math.min(sinceLo, low)
+sinceHi := na(sinceHi) ? high : math.max(sinceHi, high)
+
+// ---------------------------------------------------------------- chart-timeframe swings
+ePH = ta.pivothigh(high, entryN, entryN)
+ePL = ta.pivotlow(low, entryN, entryN)
+var float lastEH    = na
+var int   lastEHBar = na
+var float lastEL    = na
+var int   lastELBar = na
+if not na(ePH)
+    lastEH    := ePH
+    lastEHBar := bar_index - entryN
+if not na(ePL)
+    lastEL    := ePL
+    lastELBar := bar_index - entryN
+atrChart = ta.atr(14)
+
+// ---------------------------------------------------------------- state
+// Slot 0 follows a buy setup, slot 1 a sell setup. Phase: 0 none, 1 indication, 2 correction.
+var int[]   sPhase     = array.new_int(2, 0)
+var float[] sLevel     = array.new_float(2, na)
+var float[] sCreator   = array.new_float(2, na)
+var float[] sExt       = array.new_float(2, na)
+var int[]   sExtBar    = array.new_int(2, 0)
+var float[] sCorr      = array.new_float(2, na)
+var int[]   sCorrStart = array.new_int(2, 0)
+var bool[]  sTouched   = array.new_bool(2, false)
+var int[]   sBorn      = array.new_int(2, 0)
+var int     primary    = 0   // +1 / -1: the setup that came first and may trigger; 0: none
+
+var int   tDir    = 0        // open (virtual) trade: +1 buy, -1 sell, 0 flat
+var float tEntry  = na
+var float tStop   = na
+var float tTarget = na
+
+bool  evBuy = false
+bool  evSell = false
+bool  evIndUp = false
+bool  evIndDn = false
+bool  evCorrection = false
+bool  evInvalid = false
+bool  evExitStop = false
+bool  evExitTarget = false
+float exitR = na
+
+// ---------------------------------------------------------------- 1. manage the open trade
+if tDir != 0
+    float tAdv = tDir > 0 ? low : high
+    float tFav = tDir > 0 ? high : low
+    float tRisk = tDir * (tEntry - tStop)
+    if tDir * (tAdv - tStop) <= 0
+        evExitStop := true
+        exitR := -1.0
+        tDir := 0
+    else if tDir * (tFav - tTarget) >= 0
+        evExitTarget := true
+        exitR := tDir * (tTarget - tEntry) / tRisk
+        tDir := 0
+
+// ---------------------------------------------------------------- 2. new indications
+float upPx = breakMode == "wick" ? high : (newHtf ? hClose : na)
+float dnPx = breakMode == "wick" ? low : (newHtf ? hClose : na)
+bool brkUp = not na(refHi) and not na(upPx) and upPx > refHi
+bool brkDn = not na(refLo) and not na(dnPx) and dnPx < refLo
+
+for k = 0 to 1
+    int d = k == 0 ? 1 : -1
+    bool brk = k == 0 ? brkUp : brkDn
+    if brk
+        array.set(sPhase, k, 1)
+        array.set(sLevel, k, k == 0 ? refHi : refLo)
+        array.set(sCreator, k, k == 0 ? sinceLo : sinceHi)
+        array.set(sExt, k, k == 0 ? high : low)
+        array.set(sExtBar, k, bar_index)
+        array.set(sCorr, k, na)
+        array.set(sTouched, k, false)
+        array.set(sBorn, k, bar_index)
+        if primary != d and array.get(sPhase, 1 - k) == 0
+            primary := d
+        if primary == d
+            if k == 0
+                evIndUp := true
+            else
+                evIndDn := true
+if brkUp
+    refHi := na
+if brkDn
+    refLo := na
+
+// ---------------------------------------------------------------- 3. correction -> continuation
+float sigStop = na
+float sigTarget = na
+float sigRR = na
+int p0 = primary
+for j = 0 to 1
+    int d = j == 0 ? p0 : -p0
+    if d != 0
+        int k = d > 0 ? 0 : 1
+        int ph = array.get(sPhase, k)
+        if ph > 0 and array.get(sBorn, k) != bar_index
+            float fav = d > 0 ? high : low
+            float adv = d > 0 ? low : high
+            float ext = array.get(sExt, k)
+            float lvl = array.get(sLevel, k)
+            float cre = array.get(sCreator, k)
+            bool newExt = d * (fav - ext) > 0
+            bool entered = false
+
+            if ph == 1
+                if newExt
+                    array.set(sExt, k, fav)
+                    array.set(sExtBar, k, bar_index)
+                else
+                    float pull = d * (ext - adv)
+                    float leg = d * (ext - cre)
+                    bool deep = pull >= minRetrace * leg and pull >= minPullAtr * nz(hAtr)
+                    if deep or d * (adv - lvl) <= 0
+                        ph := 2
+                        array.set(sPhase, k, 2)
+                        array.set(sCorr, k, adv)
+                        array.set(sCorrStart, k, bar_index)
+                        array.set(sTouched, k, false)
+                        if d == primary
+                            evCorrection := true
+
+            if ph == 2
+                float corr = array.get(sCorr, k)
+                int corrStart = array.get(sCorrStart, k)
+                if d * (adv - corr) < 0
+                    corr := adv
+                    array.set(sCorr, k, corr)
+                if d * (adv - lvl) <= 0
+                    array.set(sTouched, k, true)
+
+                float swP = d > 0 ? lastEH : lastEL
+                int swB = d > 0 ? lastEHBar : lastELBar
+                bool structure = not na(swP) and swB > array.get(sExtBar, k) and d * (close - swP) > 0
+                bool reclaim = array.get(sTouched, k)
+                bool trigOk = trigMode == "structure" ? structure : trigMode == "reclaim" ? reclaim : (structure or reclaim)
+                bool trig = bar_index - corrStart >= minCorrBars and d * (close - lvl) > 0 and d * (close - ext) < 0 and trigOk
+
+                if d * (adv - cre) < 0
+                    ph := 0
+                    array.set(sPhase, k, 0)
+                    if d == primary
+                        evInvalid := true
+                else if d == primary and corrStart != bar_index and trig
+                    float stopRef = stopMode == "correction" ? corr : cre
+                    float stopPx = stopRef - d * stopBufAtr * atrChart
+                    float risk = d * (close - stopPx)
+                    float rr = risk > 0 ? d * (ext - close) / risk : 0.0
+                    if risk <= 0 or rr >= minRR
+                        // consumed: either a valid entry, or an unusable stop
+                        entered := true
+                        ph := 0
+                        array.set(sPhase, k, 0)
+                        array.set(sPhase, 1 - k, 0)
+                        if risk > 0 and tDir == 0
+                            tDir := d
+                            tEntry := close
+                            tStop := stopPx
+                            tTarget := ext
+                            sigStop := stopPx
+                            sigTarget := ext
+                            sigRR := rr
+                            if d > 0
+                                evBuy := true
+                            else
+                                evSell := true
+                else if newExt and corrStart != bar_index
+                    // price continued without giving an entry: wait for the next correction
+                    ph := 1
+                    array.set(sPhase, k, 1)
+                    array.set(sExt, k, fav)
+                    array.set(sExtBar, k, bar_index)
+                    array.set(sCorr, k, na)
+                    array.set(sTouched, k, false)
+
+            if ph > 0 and bar_index - array.get(sBorn, k) > maxBars
+                ph := 0
+                array.set(sPhase, k, 0)
+            if ph == 0 and d == primary and not entered
+                primary := array.get(sPhase, 1 - k) > 0 ? -d : 0
+                // the counter-break takes over as the leading setup
+                if primary > 0
+                    evIndUp := true
+                else if primary < 0
+                    evIndDn := true
+
+// ---------------------------------------------------------------- drawing
+int pk = primary > 0 ? 0 : 1
+bool lead = primary != 0 and array.get(sPhase, pk) > 0
+color leadCol = primary > 0 ? color.teal : color.maroon
+plot(showLevels and lead ? array.get(sLevel, pk) : na, "Indication level", color=color.new(color.blue, 0), style=plot.style_linebr, linewidth=2)
+plot(showLevels and lead ? array.get(sExt, pk) : na, "Indication extreme (target)", color=color.new(color.green, 20), style=plot.style_linebr)
+plot(showLevels and lead ? array.get(sCreator, pk) : na, "Creator (setup dead beyond)", color=color.new(color.purple, 20), style=plot.style_linebr)
+plot(showLevels and tDir != 0 ? tStop : na, "Trade stop", color=color.new(color.red, 0), style=plot.style_linebr)
+plot(showLevels and tDir != 0 ? tTarget : na, "Trade target", color=color.new(color.lime, 0), style=plot.style_linebr)
+bgcolor(lead and array.get(sPhase, pk) == 2 ? color.new(leadCol, 92) : na, title="Correction phase")
+
+plotshape(evIndUp, "Bullish indication", shape.triangleup, location.abovebar, color.new(color.teal, 40), size=size.tiny, text="I")
+plotshape(evIndDn, "Bearish indication", shape.triangledown, location.belowbar, color.new(color.maroon, 40), size=size.tiny, text="I")
+plotshape(evBuy, "ICC buy", shape.labelup, location.belowbar, color.teal, size=size.small, text="ICC BUY", textcolor=color.white)
+plotshape(evSell, "ICC sell", shape.labeldown, location.abovebar, color.maroon, size=size.small, text="ICC SELL", textcolor=color.white)
+plotshape(evInvalid, "Setup dead", shape.xcross, location.abovebar, color.gray, size=size.tiny)
+
+// ---------------------------------------------------------------- alerts
+alertcondition(evBuy, "ICC buy entry", "ICC BUY {{ticker}} at {{close}} - continuation confirmed")
+alertcondition(evSell, "ICC sell entry", "ICC SELL {{ticker}} at {{close}} - continuation confirmed")
+alertcondition(evIndUp or evIndDn, "ICC indication", "ICC indication on {{ticker}} - do not chase, wait for the correction")
+alertcondition(evCorrection, "ICC correction started", "ICC correction started on {{ticker}}")
+alertcondition(evInvalid, "ICC setup dead", "ICC setup on {{ticker}} is dead - price went through the creator")
+alertcondition(evExitStop or evExitTarget, "ICC trade closed", "ICC trade on {{ticker}} closed")
+
+if evBuy or evSell
+    alert((evBuy ? "ICC BUY " : "ICC SELL ") + syminfo.ticker + "  entry " + str.tostring(close, format.mintick) + "  stop " + str.tostring(sigStop, format.mintick) + "  target " + str.tostring(sigTarget, format.mintick) + "  RR " + str.tostring(sigRR, "#.#"), alert.freq_once_per_bar_close)
+if evIndUp or evIndDn
+    alert("ICC indication " + syminfo.ticker + (evIndUp ? " up" : " down") + ": do not chase, wait for the correction", alert.freq_once_per_bar_close)
+if evCorrection
+    alert("ICC correction started " + syminfo.ticker, alert.freq_once_per_bar_close)
+if evInvalid
+    alert("ICC setup dead " + syminfo.ticker + ": price went through the creator", alert.freq_once_per_bar_close)
+if evExitStop or evExitTarget
+    alert("ICC trade closed " + syminfo.ticker + (evExitTarget ? ": target hit " : ": stopped ") + str.tostring(exitR, "#.##") + "R", alert.freq_once_per_bar_close)
