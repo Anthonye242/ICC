@@ -1,9 +1,18 @@
 """Read a TradingView Paper Trading export and rebuild the trades you took.
 
-TradingView's trading panel exports one CSV per tab. The **History** tab (every
-order, with fill price and times) is the one that matters: entries, exits, and
-the stop / take-profit orders attached to them. Column names have changed
-between TradingView versions, so headers are matched loosely.
+TradingView's trading panel exports one CSV per tab. Three of them are used:
+
+- **Balance history**: one row per closed position, with size, average entry
+  price, exit price and profit. This is the authoritative list of trades.
+- **Order history**: every order with its fill price and times. It supplies
+  the entry time of each trade and the stop / take-profit orders around it.
+- **Activity log** (optional): stop-loss changes, so the stop a trade started
+  with can be told apart from where it was trailed to.
+
+Each export only contains the rows TradingView had loaded (about 50 to 100), so
+older trades can appear in the balance history without their orders. Those are
+kept for the statistics but have no entry time. Column names differ between
+TradingView versions, so headers are matched loosely.
 """
 from __future__ import annotations
 
@@ -27,12 +36,15 @@ _ALIASES = {
     "placed": ["placing time", "placed time", "created time", "time placed"],
     "closed": ["closing time", "closed time", "fill time", "update time", "time"],
     "id": ["order id", "id"],
+    "leverage": ["leverage"],
 }
 
 TRADE_COLUMNS = [
     "symbol", "instrument", "direction", "qty", "entry_time", "entry", "exit_time", "exit",
     "stop", "target", "exit_reason", "planned_rr", "r", "points",
+    "stop_final", "stop_trailed", "entry_fills", "entry_type", "pnl", "balance_before", "risk_pct",
 ]
+_NEAR = pd.Timedelta(seconds=3)
 
 
 def _norm(s: str) -> str:
@@ -57,9 +69,34 @@ def _num(x) -> float:
         return float("nan")
 
 
+def _read_raw(path) -> pd.DataFrame:
+    return pd.read_csv(path, dtype=str, encoding="utf-8-sig", skipinitialspace=True)
+
+
+def _to_utc(col: pd.Series, tz: str) -> pd.Series:
+    t = pd.to_datetime(col, errors="coerce")
+    return t.dt.tz_localize(tz, ambiguous="NaT", nonexistent="NaT").dt.tz_convert("UTC")
+
+
+def kind_of(path) -> str:
+    """Which TradingView export a file is, judged by its header."""
+    cols = {_norm(c) for c in pd.read_csv(path, dtype=str, nrows=0, encoding="utf-8-sig").columns}
+    if {"balance before", "action"} <= cols:
+        return "balance"
+    if cols == {"time", "text"}:
+        return "activity"
+    if "closing time" in cols and "fill price" in cols:
+        return "orders"
+    if "avg fill price" in cols:
+        return "positions"
+    if "placing time" in cols:
+        return "working"
+    return "unknown"
+
+
 def read_orders(path: str | Path, tz: str = "UTC") -> pd.DataFrame:
-    """Normalise the History export into one row per order."""
-    raw = pd.read_csv(path, dtype=str, sep=None, engine="python", encoding="utf-8-sig")
+    """Normalise the Order history export into one row per order."""
+    raw = _read_raw(path)
     cols = _pick(list(raw.columns))
     missing = [k for k in ("symbol", "side", "qty", "closed") if k not in cols]
     if missing or ("fill" not in cols and "price" not in cols):
@@ -83,8 +120,13 @@ def read_orders(path: str | Path, tz: str = "UTC") -> pd.DataFrame:
         "placed": pd.to_datetime(get("placed"), errors="coerce"),
         "closed": pd.to_datetime(get("closed"), errors="coerce"),
     })
+    # Orders that open or add to a position carry a leverage figure; the stop-loss and
+    # take-profit orders attached to a position do not.
+    o["bracket"] = get("leverage").isna().to_numpy() if "leverage" in cols else False
+    o["bracket"] &= o["type"].str.contains("stop|limit|profit")
     for c in ("placed", "closed"):
         o[c] = o[c].dt.tz_localize(tz, ambiguous="NaT", nonexistent="NaT").dt.tz_convert("UTC")
+    o["oid"] = get("id").fillna("")
     o["placed"] = o["placed"].fillna(o["closed"])
     o["d"] = o["side"].map(lambda s: 1 if s.startswith("b") or s == "long" else -1)
     # Older exports have a single "Price" column for both limit and stop orders.
@@ -162,6 +204,190 @@ def _finish(cur: dict, orders: pd.DataFrame) -> dict:
     }
 
 
+_CLOSE = re.compile(
+    r"Close (long|short) position for symbol (\S+) at price ([\d.]+) for ([\d.]+) units\. "
+    r"Position AVG Price was ([\d.]+), currency: (\w+), rate: ([\d.]+), point value: ([\d.]+)"
+)
+
+
+def read_balance(path: str | Path, tz: str = "UTC") -> pd.DataFrame:
+    """One row per closed position from the Balance history export."""
+    raw = _read_raw(path)
+    raw.columns = [_norm(c) for c in raw.columns]
+    rows = []
+    for r in raw.itertuples(index=False):
+        m = _CLOSE.search(str(r.action))
+        if not m:
+            continue  # deposits, resets and the like
+        side, symbol, price, qty, avg, _ccy, rate, point = m.groups()
+        rows.append({
+            "time": r.time, "symbol": symbol, "d": 1 if side == "long" else -1, "exit": float(price),
+            "qty": float(qty), "entry": float(avg), "rate": float(rate) * float(point),
+            "pnl": _num(r[3]),
+            "balance_before": _num(r[1]),
+        })
+    b = pd.DataFrame(rows)
+    b["time"] = _to_utc(b["time"], tz)
+    return b.sort_values("time", kind="stable").reset_index(drop=True)
+
+
+_LEVELS = re.compile(r"for symbol (\S+).*?(?:with|,)\s*(?:SL ([\d.]+))?(?:\s*and\s*)?(?:TP ([\d.]+))?\s*$")
+
+
+def read_activity(path: str | Path, tz: str = "UTC") -> pd.DataFrame:
+    """Stop-loss / take-profit settings over time, from the Activity log export."""
+    raw = _read_raw(path)
+    raw.columns = [_norm(c) for c in raw.columns]
+    rows = []
+    for t, text in zip(raw["time"], raw["text"]):
+        text = str(text).strip()
+        if not text.startswith(("Modify position", "Modified order")):
+            continue
+        sym = re.search(r"for symbol (\S+)", text)
+        sl, tp = re.search(r"\bSL ([\d.]+)", text), re.search(r"\bTP ([\d.]+)", text)
+        if sym and (sl or tp):
+            rows.append({"time": t, "symbol": sym.group(1), "stop": float(sl.group(1)) if sl else float("nan"),
+                         "target": float(tp.group(1)) if tp else float("nan")})
+    a = pd.DataFrame(rows, columns=["time", "symbol", "stop", "target"])
+    a["time"] = _to_utc(a["time"], tz)
+    return a.sort_values("time", kind="stable").reset_index(drop=True)
+
+
+def build_from_balance(orders: pd.DataFrame, balance: pd.DataFrame, activity: pd.DataFrame | None = None) -> pd.DataFrame:
+    """Trades anchored on the balance history, with entries and stops filled in from the orders.
+
+    For each closed position the opening fills are the same-direction fills since the
+    previous close on that symbol. They are only accepted if their total size and
+    average price reproduce what the balance history says, so a trade whose orders
+    fell outside the export is reported without an entry time rather than guessed.
+    """
+    fills = orders[orders["status"].str.startswith("fill") & orders["fill"].notna()].copy()
+    fills["used"] = False
+    rows = []
+    for symbol, closes in balance.groupby("symbol", sort=False):
+        f = fills[fills["symbol"] == symbol]
+        o = orders[orders["symbol"] == symbol]
+        act = activity[activity["symbol"] == symbol] if activity is not None else None
+        prev = pd.Timestamp("1990-01-01", tz="UTC")
+        for c in closes.itertuples():
+            d = c.d
+            # the fill that closed it: opposite side, same moment, same price
+            ex = f[(f["d"] == -d) & ((f["closed"] - c.time).abs() <= _NEAR) & ~f["used"]]
+            ex = ex[(ex["fill"] - c.exit).abs() <= 1e-4 * c.exit]
+            fills.loc[ex.index, "used"] = True
+            f = fills[fills["symbol"] == symbol]
+            ent = f[(f["d"] == d) & (f["closed"] > prev - _NEAR) & (f["closed"] < c.time) & ~f["used"]]
+            ok = len(ent) and abs(ent["qty"].sum() - c.qty) <= 1e-6 * c.qty + 1e-9 and \
+                abs((ent["qty"] * ent["fill"]).sum() / ent["qty"].sum() - c.entry) <= 2e-4 * c.entry
+            row = {
+                "symbol": symbol, "direction": "buy" if d > 0 else "sell", "qty": c.qty, "entry_time": pd.NaT,
+                "entry": c.entry, "exit_time": c.time, "exit": c.exit, "stop": float("nan"), "target": float("nan"),
+                "stop_final": float("nan"), "stop_trailed": False, "entry_fills": 0, "entry_type": None,
+                "exit_reason": _reason(ex["type"].iloc[-1]) if len(ex) else "unknown",
+                "pnl": c.pnl, "balance_before": c.balance_before, "points": d * (c.exit - c.entry),
+            }
+            if ok:
+                fills.loc[ent.index, "used"] = True
+                first = ent.sort_values("closed", kind="stable").iloc[0]
+                start = min(ent["placed"].min(), ent["closed"].min()) - _NEAR
+                row.update(entry_time=first["closed"], entry_fills=len(ent),
+                           entry_type="stop order" if "stop" in first["type"] else first["type"])
+                row.update(_protection(o, act, d, c.entry, start, c.time, first["fill"]))
+            row.update(_risk(row, d, c.rate))
+            rows.append(row)
+            prev = c.time
+    # positions still open: whatever was filled after the last close on a symbol
+    left = fills[~fills["used"]]
+    for symbol, g in left.groupby("symbol", sort=False):
+        last = balance.loc[balance["symbol"] == symbol, "time"].max()
+        g = g[g["closed"] > last] if pd.notna(last) else g
+        net = (g["d"] * g["qty"]).sum()
+        if g.empty or abs(net) < 1e-9:
+            continue
+        d = 1 if net > 0 else -1
+        ent = g[g["d"] == d]
+        entry = (ent["qty"] * ent["fill"]).sum() / ent["qty"].sum()
+        row = {"symbol": symbol, "direction": "buy" if d > 0 else "sell", "qty": abs(net),
+               "entry_time": ent["closed"].min(), "entry": entry, "exit_time": pd.NaT, "exit": float("nan"),
+               "exit_reason": "open", "entry_fills": len(ent), "entry_type": ent.iloc[0]["type"],
+               "pnl": float("nan"), "balance_before": float("nan"), "points": float("nan")}
+        act = activity[activity["symbol"] == symbol] if activity is not None else None
+        far = pd.Timestamp("2200-01-01", tz="UTC")
+        row.update(_protection(orders[orders["symbol"] == symbol], act, d, entry, row["entry_time"] - _NEAR, far,
+                               ent.sort_values("closed", kind="stable").iloc[0]["fill"]))
+        row.update(_risk(row, d, float("nan")))
+        rows.append(row)
+    out = pd.DataFrame(rows, columns=TRADE_COLUMNS)
+    out["instrument"] = out["symbol"].map(_instrument)
+    return out.sort_values("exit_time", kind="stable", na_position="last").reset_index(drop=True)
+
+
+def _reason(order_type: str) -> str:
+    return "stop" if "stop" in order_type else "target" if ("limit" in order_type or "profit" in order_type) else "manual"
+
+
+def _instrument(symbol: str) -> str | None:
+    try:
+        return resolve(symbol).name
+    except KeyError:
+        return None
+
+
+def _protection(orders: pd.DataFrame, act: pd.DataFrame | None, d: int, entry: float,
+                start: pd.Timestamp, end: pd.Timestamp, first_fill: float) -> dict:
+    """Stop and target for a position held from `start` to `end`."""
+    b = orders[orders["bracket"] & (orders["d"] == -d) & (orders["placed"] >= start) & (orders["placed"] <= end)
+               & (orders["closed"] <= end + _NEAR)].sort_values("placed", kind="stable")
+    stops = b.loc[b["type"].str.contains("stop"), "stop"].dropna()
+    targets = b.loc[b["type"].str.contains("limit|profit"), "limit"].dropna()
+    final = stops.iloc[-1] if len(stops) else float("nan")
+    first, target = final, targets.iloc[-1] if len(targets) else float("nan")
+    if act is not None and len(act):  # the activity log knows the stop the trade started with
+        a = act[(act["time"] >= start) & (act["time"] <= end)]
+        if a["stop"].notna().any():
+            first = a["stop"].dropna().iloc[0]
+            final = a["stop"].dropna().iloc[-1] if pd.isna(final) else final
+        if pd.isna(target) and a["target"].notna().any():
+            target = a["target"].dropna().iloc[-1]
+    # A stop on the winning side of the average entry, or of the first fill, was moved there
+    # later (typically to break-even after adding); the stop the trade started with is unknown.
+    worst = min(d * entry, d * first_fill)
+    trailed = pd.notna(final) and d * final >= worst
+    initial = first if pd.notna(first) and d * first < worst else float("nan")
+    return {"stop": initial, "stop_final": final, "stop_trailed": bool(trailed or (pd.notna(first) and first != final)),
+            "target": target if pd.notna(target) and d * (target - entry) > 0 else float("nan")}
+
+
+def _risk(row: dict, d: int, rate: float) -> dict:
+    risk = d * (row["entry"] - row["stop"]) if pd.notna(row.get("stop")) else float("nan")
+    ok = pd.notna(risk) and risk > 0
+    cash = risk * row["qty"] * rate if ok else float("nan")
+    return {
+        "planned_rr": d * (row["target"] - row["entry"]) / risk if ok and pd.notna(row.get("target")) else float("nan"),
+        "r": row["points"] / risk if ok and pd.notna(row.get("points")) else float("nan"),
+        "risk_pct": 100 * cash / row["balance_before"] if ok and pd.notna(row.get("balance_before")) else float("nan"),
+    }
+
+
+def import_files(paths: list[str | Path], tz: str = "UTC") -> pd.DataFrame:
+    """Build the trade list from whichever TradingView exports are given."""
+    found: dict[str, Path] = {}
+    for p in paths:
+        p = Path(p)
+        for f in sorted(p.glob("*.csv")) if p.is_dir() else [p]:
+            found.setdefault(kind_of(f), f)
+    if "orders" not in found:
+        raise ValueError(
+            "No Order history export found among: " + ", ".join(str(p) for p in paths)
+            + "\n  In TradingView: Trading Panel -> History tab -> Export data."
+        )
+    orders = read_orders(found["orders"], tz)
+    if "balance" not in found:
+        return build_trades(orders)
+    activity = read_activity(found["activity"], tz) if "activity" in found else None
+    return build_from_balance(orders, read_balance(found["balance"], tz), activity)
+
+
 def import_file(path: str | Path, tz: str = "UTC") -> pd.DataFrame:
     return build_trades(read_orders(path, tz))
 
@@ -178,18 +404,29 @@ def summarize(trades: pd.DataFrame) -> str:
     if closed.empty:
         return "No closed trades found."
     wins = closed["points"] > 0
+    when = closed["exit_time"].dropna()
     lines = [
-        f"{len(closed)} closed trades, {closed['entry_time'].min():%Y-%m-%d} to {closed['entry_time'].max():%Y-%m-%d}",
+        f"{len(closed)} closed trades, {when.min():%d %b %Y} to {when.max():%d %b %Y}",
         f"  win rate {wins.mean():.0%}   buys {(closed['direction'] == 'buy').sum()}   sells {(closed['direction'] == 'sell').sum()}",
     ]
+    timed = closed["entry_time"].notna()
+    if not timed.all():
+        lines.append(f"  entry time known for {timed.sum()}; the other {(~timed).sum()} closed before the order "
+                     "history in this export begins")
+    if "pnl" in closed and closed["pnl"].notna().any():
+        w, l = closed.loc[wins, "pnl"], closed.loc[~wins, "pnl"]
+        lines.append(f"  average win {w.mean():,.0f}   average loss {l.mean():,.0f}   net {closed['pnl'].sum():+,.0f}")
     have_r = closed["r"].notna()
     if have_r.any():
         r = closed.loc[have_r, "r"]
-        lines.append(f"  with a stop on record: {have_r.sum()} trades, average {r.mean():+.2f}R, total {r.sum():+.1f}R")
+        lines.append(f"  with a starting stop on record: {have_r.sum()} trades, average {r.mean():+.2f}R, total {r.sum():+.1f}R")
     else:
         lines.append("  no stop-loss orders found, so results cannot be expressed in R")
     lines.append("  by symbol: " + ", ".join(f"{s} {n}" for s, n in closed["symbol"].value_counts().items()))
     unknown = closed.loc[closed["instrument"].isna(), "symbol"].unique()
     if len(unknown):
         lines.append(f"  not recognised (add to icc/config.py to include them): {', '.join(unknown)}")
+    still = trades[trades["exit_reason"] == "open"]
+    for t in still.itertuples():
+        lines.append(f"  still open: {t.direction} {t.symbol} from {t.entry:,.2f}")
     return "\n".join(lines)

@@ -31,19 +31,24 @@ command (`python -m icc scan USDJPY BTCUSD`); any six-letter forex pair works.
 
 ## Teach it your trades
 
-1. In TradingView open the **Trading Panel** with your **Paper Trading** account.
-2. Open the account menu in that panel and choose **Export data…**, pick **History**,
-   and export. You get a CSV with every order: symbol, side, type, quantity, fill
-   price, status, placing time, closing time.
-3. Put the file in this folder and run:
+1. In TradingView open the **Trading Panel** on your **Paper Trading** account.
+2. In the **History** tab, scroll to the bottom first: the export only contains the rows
+   that are loaded on screen (about 100 orders), so older trades are cut off otherwise.
+3. Account menu → **Export data…** and export **Order history**, **Balance history** and
+   **Activity log**. Put the files in `data/tradingview/`.
 
 ```bash
-python -m icc import-trades paper-history.csv --tz America/New_York   # the timezone your chart shows
+python -m icc import-trades data/tradingview     # times are read as US Eastern; change with --tz
 python -m icc learn
 ```
 
-`import-trades` pairs the fills into round-trip trades and attaches the stop-loss and
-take-profit orders that protected each one. `learn` then:
+`import-trades` takes the balance history as the list of closed trades, then finds each
+trade's entry fills, stop and target in the order history. An entry is only accepted when
+its size and average price reproduce the balance history exactly; a trade whose orders are
+missing from the export is kept for the statistics but has no entry time. The activity log
+tells the stop a trade started with apart from where it was later moved.
+
+`learn` then:
 
 - replays 108 versions of the rules and keeps the one whose signals best coincide
   with your entries (same market, same direction, within 12 hours);
@@ -53,8 +58,25 @@ take-profit orders that protected each one. `learn` then:
 - writes the tuned settings to `profile.json` (used by every command from then on)
   and a plain-language write-up to `reports/learn_report.md`.
 
-With fewer than 10 usable trades it reports but changes nothing. Hourly candle history
-goes back about two years, so older trades are left out.
+With fewer than 10 timed trades it reports but changes nothing. Hourly candle history
+goes back about two years.
+
+Your exports, `data/my_trades.csv` and `reports/` are git-ignored: this repository is
+public and they are your account history. Only `profile.json` (settings) is committed.
+
+## How this connects to TradingView
+
+It does not log in to TradingView, and cannot: TradingView offers no way for an outside
+program to read your account or place Paper Trading orders. The link is in two directions:
+
+- **TradingView → you.** The Pine indicator runs inside TradingView on your own chart and
+  raises the alerts there. You place the trade.
+- **Your history → the agent.** The CSV exports above. Re-export whenever you want it to
+  relearn.
+
+The agent's own paper test (`python -m icc paper`) is a separate ledger kept in this repo,
+not your TradingView paper account. Trading automatically would need a broker that offers
+an API (a demo account works); that is not built.
 
 ## Alerts
 
@@ -84,12 +106,17 @@ before it closes, rerunning it later gives the same trades it would have alerted
 
 ## What the numbers say so far
 
-`python -m icc backtest` with the rulebook defaults, Feb 2024 – Nov 2026, five markets:
-281 trades, 40% winners, average planned reward:risk 1.7, **+0.01R per trade before
-spread and commission** — break-even, i.e. slightly negative after costs. The textbook
-rules on their own are not a proven edge. What the mechanical version leaves out is
-discretion: which setups to skip, when to hold past the first target. That is what the
-`learn` step is there to capture from your own history.
+Feb 2024 – Nov 2026, in R before spread and commission (`python -m icc backtest`):
+
+| Settings | Trades | Winners | Per trade | Worst losing run |
+|---|---|---|---|---|
+| Rulebook defaults (target = indication extreme), 5 markets | 281 | 40% | +0.01R | 9 |
+| Current `profile.json` (target 6.5R, larger swings), 6 markets | 586 | 15% | +0.11R | 27 |
+
+Neither is a proven edge. The defaults are break-even. The tuned profile is slightly
+positive on paper, but it wins one trade in seven, lost money on GBPJPY, and its result
+rests on a small number of large winners over one period. It was fitted to only 14 trades
+and reproduces 6 of them, so treat it as provisional until more history is loaded.
 
 ## Good to know
 
@@ -111,7 +138,7 @@ discretion: which setups to skip, when to hold past the first target. That is wh
 docs/ICC_RULEBOOK.md   the strategy and its mechanical translation
 icc/engine.py          the ICC state machine (indication → correction → continuation)
 icc/data.py            candles (Yahoo Finance or CSV), timeframe building
-icc/trades.py          TradingView Paper Trading history → trades
+icc/trades.py          TradingView Paper Trading exports → trades
 icc/learn.py           tuning the rules to your trades
 icc/cli.py             scan, backtest, paper, import-trades, learn
 pine/ICC_Alerts.pine   TradingView indicator with alerts

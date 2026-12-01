@@ -106,6 +106,7 @@ class Setup:
     touched: bool = False  # correction traded back through the indication level
     born: int = 0
     skip_noted: bool = False
+    entries: int = 0
 
     def snapshot(self) -> dict:
         return {
@@ -161,6 +162,7 @@ def run(df: pd.DataFrame, inst: Instrument, cfg: Config, now: pd.Timestamp | Non
     slots: dict[int, Setup | None] = {1: None, -1: None}
     primary = 0
     trade: dict | None = None
+    trade_setup: Setup | None = None  # the setup the open trade came from
 
     def alive(s: Setup | None) -> bool:
         return s is not None and s.phase in ("indication", "correction")
@@ -182,7 +184,15 @@ def run(df: pd.DataFrame, inst: Instrument, cfg: Config, now: pd.Timestamp | Non
                 _close(trade, t_close, trade["target"], "target")
             if trade["status"] != "open":
                 event(i, "exit", direction=trade["direction"], reason=trade["exit_reason"], r=trade["r"])
-                trade = None
+                s = trade_setup
+                if (trade["exit_reason"] == "stop" and s.entries <= cfg.reentries and s.phase == "entered"
+                        and slots[d] is s and d * (adverse - s.creator) >= 0):
+                    # Stopped out but the creator held: the level can be traded again.
+                    s.phase, s.corr_start, s.touched, s.skip_noted = "correction", i, True, False
+                    s.corr_ext = adverse if d * (adverse - s.corr_ext) < 0 else s.corr_ext
+                    if not alive(slots[primary]) if primary else True:
+                        primary = d
+                trade = trade_setup = None
 
         # --- entry timeframe structure
         entry.add_bar(T[i], h, l, c)
@@ -268,8 +278,10 @@ def run(df: pd.DataFrame, inst: Instrument, cfg: Config, now: pd.Timestamp | Non
                         if reason:
                             event(i, "skipped", reason=reason, **_public(plan))
                         else:
-                            trade = {**plan, "d": d, "status": "open", "exit_time": None, "exit": None,
-                                     "exit_reason": None, "r": None}
+                            s.entries += 1
+                            trade_setup = s
+                            trade = {**plan, "d": d, "attempt": s.entries, "status": "open", "exit_time": None,
+                                     "exit": None, "exit_reason": None, "r": None}
                             res.trades.append(trade)
                             event(i, "entry", **_public(plan))
                 elif new_extreme and s.corr_start != i:

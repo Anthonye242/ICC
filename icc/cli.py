@@ -96,7 +96,7 @@ def cmd_paper(a) -> int:
 
 
 def cmd_import(a) -> int:
-    df = trades_mod.import_file(a.file, a.tz)
+    df = trades_mod.import_files(a.files, a.tz)
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(a.out, index=False)
     print(trades_mod.summarize(df))
@@ -148,9 +148,9 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--reset", action="store_true", help="start a new ledger")
     s.set_defaults(fn=cmd_paper)
 
-    s = sub.add_parser("import-trades", help="read a TradingView Paper Trading History export")
-    s.add_argument("file")
-    s.add_argument("--tz", default="UTC", help="timezone of the times in the file (e.g. America/New_York)")
+    s = sub.add_parser("import-trades", help="read TradingView Paper Trading exports (order history, balance history, activity log)")
+    s.add_argument("files", nargs="+", help="the exported CSVs, or a folder holding them")
+    s.add_argument("--tz", default="America/New_York", help="timezone the export's times are in")
     s.add_argument("--out", default="data/my_trades.csv")
     s.set_defaults(fn=cmd_import)
 

@@ -41,6 +41,10 @@ class Config:
     tp_rr: float = 2.0  # used when tp_mode == "rr"
     min_rr: float = 1.0  # skip entries whose reward:risk to target is below this
 
+    # After a stop-out, how many more times the same indication may be entered if price
+    # gets back through the level while the creator still holds.
+    reentries: int = 0
+
     bias_filter: str = "off"  # off | require (bias-TF trend must agree)
     max_setup_bars: int = 240  # entry-TF bars before an untriggered setup is dropped
     atr_len: int = 14
@@ -85,13 +89,18 @@ INSTRUMENTS: dict[str, Instrument] = {
         Instrument("USDJPY", "USDJPY=X", "fx"),
         Instrument("AUDUSD", "AUDUSD=X", "fx"),
         Instrument("USDCAD", "USDCAD=X", "fx"),
+        Instrument("GBPJPY", "GBPJPY=X", "fx"),
         Instrument("BTCUSD", "BTC-USD", "crypto"),
+        Instrument("US30", "YM=F", "index", "Dow futures used as proxy for the cash index"),
+        Instrument("NAS100", "NQ=F", "index", "Nasdaq futures used as proxy for the cash index"),
+        Instrument("USOIL", "CL=F", "energy", "WTI crude futures"),
     ]
 }
 
 DEFAULT_WATCHLIST = ["XAUUSD", "XAGUSD", "EURUSD", "GBPUSD", "BTCUSD"]
 
-_ALIASES = {"GOLD": "XAUUSD", "SILVER": "XAGUSD", "BTCUSDT": "BTCUSD", "XBTUSD": "BTCUSD", "BTC": "BTCUSD"}
+_ALIASES = {"GOLD": "XAUUSD", "SILVER": "XAGUSD", "BTCUSDT": "BTCUSD", "XBTUSD": "BTCUSD", "BTC": "BTCUSD",
+            "NDAQ100": "NAS100", "US100": "NAS100", "USTEC": "NAS100", "DJ30": "US30", "WTI": "USOIL"}
 
 
 def resolve(symbol: str) -> Instrument:

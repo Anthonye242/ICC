@@ -71,3 +71,16 @@ def test_trade_levels_are_consistent():
         assert d * (t["stop"] - t["correction_extreme"]) < 0
         if t["status"] == "closed":
             assert t["r"] == pytest.approx(-1) or t["r"] == pytest.approx(t["rr"])
+
+
+def test_a_stopped_out_level_can_be_traded_again_only_when_allowed():
+    # Textbook buy, but the first continuation fails just below the stop and the second one works.
+    fail_then_work = TEXTBOOK_BUY[:8] + [(140, 108.5), (146, 102.5), (165, 115), (175, 116)]
+    df = bars_from_closes(path(fail_then_work))
+    small = dict(setup_swing=1, entry_swing=1, bias_swing=1, trigger="reclaim")  # enter on closes back above 105.1
+    once = run(df, Config(**small)).trades
+    again = run(df, Config(**small, reentries=1)).trades
+    assert [t["exit_reason"] for t in once] == ["stop"]
+    assert [(t["attempt"], t["exit_reason"]) for t in again] == [(1, "stop"), (2, "target")]
+    assert again[1]["indication_level"] == again[0]["indication_level"]
+    assert again[1]["stop"] < again[0]["stop"]  # the second stop sits under the deeper low

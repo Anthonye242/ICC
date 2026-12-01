@@ -74,9 +74,37 @@ def calibrate(trades: pd.DataFrame, candles: dict[str, pd.DataFrame], base: Conf
     return pd.DataFrame(rows).sort_values(["score", "recall"], ascending=False).reset_index(drop=True)
 
 
+def price_gap(trades: pd.DataFrame, candles: dict[str, pd.DataFrame], cfg: Config) -> pd.Series:
+    """Candle price minus your broker's price at the time of each trade.
+
+    The candles can come from a different market than the one you trade (gold futures
+    versus spot gold), and the gap drifts over time. It is measured from your own fills:
+    the middle of the candle a fill happened in, minus the fill price, taking the median
+    over your fills within ten days. Your prices plus this gap are comparable to levels
+    found on the candles.
+    """
+    step = pd.Timedelta(minutes=tf_minutes(cfg.entry_tf))
+    out = pd.Series(0.0, index=trades.index)
+    for name, g in trades.groupby("instrument"):
+        df = candles[name]
+        mid = ((df["high"] + df["low"]) / 2).to_numpy()
+        pts = pd.concat([g[["entry_time", "entry"]].set_axis(["t", "px"], axis=1),
+                         g[["exit_time", "exit"]].set_axis(["t", "px"], axis=1)]).dropna()
+        i = df.index.searchsorted(pts["t"], side="right") - 1
+        ok = (i >= 0) & (pts["t"].to_numpy() < (df.index[i.clip(0)] + step).to_numpy())
+        pts = pts[ok].assign(gap=mid[i[ok]] - pts["px"].to_numpy()[ok])
+        for k, t in g["entry_time"].items():
+            near = pts.loc[(pts["t"] - t).abs() <= pd.Timedelta(days=10), "gap"]
+            out[k] = (near if len(near) >= 2 else pts["gap"]).median() if len(pts) else 0.0
+    return out.fillna(0.0)
+
+
 def context(trades: pd.DataFrame, candles: dict[str, pd.DataFrame], cfg: Config) -> pd.DataFrame:
     """What the engine saw at the moment of each of your entries."""
     step = pd.Timedelta(minutes=tf_minutes(cfg.entry_tf))
+    trades = trades.assign(gap=price_gap(trades, candles, cfg))
+    for col in ("entry", "stop", "target"):  # into candle prices
+        trades[col] = trades[col] + trades["gap"]
     rows = []
     for r in trades.itertuples():
         df = candles[r.instrument]
@@ -91,7 +119,7 @@ def context(trades: pd.DataFrame, candles: dict[str, pd.DataFrame], cfg: Config)
         row = {
             "entry_time": r.entry_time, "instrument": r.instrument, "direction": r.direction,
             "session": engine.session_of(r.entry_time), "weekday": r.entry_time.day_name(),
-            "won": r.points > 0, "r": r.r,
+            "won": (r.points > 0) if pd.notna(r.points) else float("nan"), "r": r.r, "gap": r.gap,
             **{f"agree_{tf}": v == d for tf, v in st["trend"].items()},
             "setup_same_direction": live,
             "phase": s["phase"] if live else "none",
@@ -143,7 +171,8 @@ def _rate(mask: pd.Series) -> str:
 
 def _winrate_split(ctx: pd.DataFrame, mask: pd.Series, yes: str, no: str) -> str:
     a, b = ctx[mask], ctx[~mask]
-    part = lambda name, g: f"{name}: {len(g)} trades, {g['won'].mean():.0%} won" if len(g) else f"{name}: none"
+    part = lambda name, g: (f"{name}: {len(g)} trades, {g['won'].astype(float).mean():.0%} won"
+                            if g["won"].notna().any() else f"{name}: {len(g)} trades" if len(g) else f"{name}: none")
     return f"{part(yes, a)}; {part(no, b)}"
 
 
@@ -151,8 +180,10 @@ def write_report(path: Path, trades: pd.DataFrame, table: pd.DataFrame, ctx: pd.
                  notes: list[str], tol_hours: float, applied: bool) -> None:
     best = table.iloc[0]
     L = ["# What your trades say", ""]
-    L.append(f"{len(trades)} trades from {trades['entry_time'].min():%d %b %Y} to {trades['entry_time'].max():%d %b %Y}. "
-             f"{(trades['points'] > 0).mean():.0%} closed in profit.")
+    done = trades[trades["points"].notna()]
+    L.append(f"{len(trades)} trades with a known entry time, {trades['entry_time'].min():%d %b %Y} to "
+             f"{trades['entry_time'].max():%d %b %Y}. {(done['points'] > 0).mean():.0%} of the {len(done)} closed ones "
+             "ended in profit.")
     if len(trades) < MIN_TRADES:
         L += ["", f"**Only {len(trades)} trades: too few to tune on.** The settings below were left at the rulebook "
                   "defaults; treat every percentage here as an anecdote."]
@@ -182,7 +213,7 @@ def write_report(path: Path, trades: pd.DataFrame, table: pd.DataFrame, ctx: pd.
             L.append(f"- Entered beyond the indication level (rather than before price reclaimed it): {_rate(pl)}")
         L += ["", "| Session | Trades | Won |", "|---|---|---|"]
         for name, g in ctx.groupby("session"):
-            L.append(f"| {name} | {len(g)} | {g['won'].mean():.0%} |")
+            L.append(f"| {name} | {len(g)} | {g['won'].astype(float).mean():.0%} |")
         for col, label in (("stop_beyond_correction_atr", "Stop distance beyond the correction low/high"),
                            ("target_vs_extreme", "Target distance as a multiple of the distance to the indication extreme")):
             if col in ctx and ctx[col].notna().any():

@@ -132,9 +132,18 @@ These are the numbers Sci leaves to the eye. They are the first things the
 | Minimum reward:risk (`min_rr`) | 1.0 | He does not state one |
 | Session filter | off | On 1H entries a signal can only fire once an hour; sessions are tagged on alerts instead |
 
+## Options added after reading real trades
+
+- `reentries` (default 0): after a stop-out, the same indication may be entered again if
+  price closes back through the level while the creator still holds. Sci: "every time
+  price is above this blue line, we're looking for it to go bullish". Off until there is
+  enough trade history to justify it.
+- `tp_mode: rr`: a fixed reward:risk target instead of the indication extreme, for
+  holding toward the next higher-timeframe level the way Sci's 1:7 example does.
+
 ## What is not in here yet
 
-- Your own habits. Until your Paper Trading history is loaded, the agent trades
-  Sci's textbook version, not yours.
-- Risk per trade and position sizing. Sci has a separate video on risk
-  management that was not read for this pass.
+- Reading the ICC on the daily chart and entering from the 4H (Sci's "Daily & 4H combo").
+  The agent reads the setup on the 4H and uses the daily only as context.
+- Risk per trade and position sizing. Sci has a separate video on risk management that was
+  not read for this pass.

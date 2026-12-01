@@ -65,3 +65,74 @@ def test_a_position_still_open_is_reported_as_open():
 def test_a_file_that_is_not_an_order_history_is_rejected_with_guidance():
     with pytest.raises(ValueError, match="History tab"):
         trades.read_orders(io.StringIO("Time,Balance Before,Balance After,Action\n2025-01-01,1,2,x\n"))
+
+
+# --- the real TradingView layout: balance history + order history + activity log -------------
+
+ORDERS = """Symbol,Side,Type,Quantity,Limit price,Stop price,Fill price,Status,Commission,Placing time,Closing time,Order ID,Level ID,Leverage,Margin
+FX:XAUUSD,Sell,Market,10,,,2050.0,Filled,,2025-06-20 10:00:00,2025-06-20 10:00:00,9,,50x,"410.00 USD"
+FX:XAUUSD,Buy,Stop,20,,2021.0,,Cancelled,,2025-06-12 09:00:05,2025-06-13 15:00:00,8,,,
+FX:XAUUSD,Buy,Limit,20,1900.0,,1900.2,Filled,,2025-06-10 09:00:10,2025-06-13 15:00:00,7,,,
+FX:XAUUSD,Sell,Market,10,,,2000.0,Filled,,2025-06-12 09:00:00,2025-06-12 09:00:00,6,,50x,"400.00 USD"
+FX:XAUUSD,Sell,Stop,10,,2040.0,2040.0,Filled,,2025-06-09 20:00:00,2025-06-10 09:00:00,5,,50x,"408.00 USD"
+FX:GBPJPY,Sell,Stop,300,,199.0,198.99,Filled,,2025-06-03 08:00:20,2025-06-04 02:00:00,4,,,
+FX:GBPJPY,Sell,Limit,300,206.0,,,Cancelled,,2025-06-03 08:00:20,2025-06-04 02:00:00,3,,,
+FX:GBPJPY,Buy,Market,200,,,200.3,Filled,,2025-06-03 08:00:10,2025-06-03 08:00:11,2,,50x,"8.00 USD"
+FX:GBPJPY,Buy,Market,100,,,200.0,Filled,,2025-06-03 08:00:00,2025-06-03 08:00:01,1,,50x,"4.00 USD"
+FX:GBPJPY,Buy,Market,100,,,,Rejected,,2025-06-03 07:59:00,2025-06-03 07:59:00,0,,50x,
+"""
+BALANCE = """Time,Balance before,Balance after,Realized PnL (value),Realized PnL (currency),Action
+2025-06-13 15:00:00,99000,100996,1996,USD,"Close short position for symbol FX:XAUUSD at price 1900.20 for 20 units. Position AVG Price was 2020.000000, currency: USD, rate: 1.000000, point value: 1.000000"
+2025-06-04 02:00:00,100000,99000,-1000,USD,"Close long position for symbol FX:GBPJPY at price 198.99 for 300 units. Position AVG Price was 200.200000, currency: JPY, rate: 0.006900, point value: 1.000000"
+2025-05-20 12:00:00,90000,100000,10000,USD,"Close long position for symbol FX:XAUUSD at price 2100.00 for 100 units. Position AVG Price was 2000.000000, currency: USD, rate: 1.000000, point value: 1.000000"
+"""
+ACTIVITY = """Time,Text
+2025-06-12 09:00:05,Modify position for symbol FX:XAUUSD with SL 2021.0 and TP 1900.0
+2025-06-10 09:00:10,Modify position for symbol FX:XAUUSD with SL 2062.0 and TP 1900.0
+2025-06-10 09:00:00,Order 5 for symbol FX:XAUUSD has been executed at price 2040.0 for 10 units
+"""
+
+
+def real_layout(tmp_path, with_activity=True):
+    (tmp_path / "order-history.csv").write_text(ORDERS)
+    (tmp_path / "balance-history.csv").write_text(BALANCE)
+    if with_activity:
+        (tmp_path / "activity-log.csv").write_text(ACTIVITY)
+    return trades.import_files([tmp_path], tz="America/New_York")
+
+
+def test_exports_are_recognised_by_their_headers(tmp_path):
+    real_layout(tmp_path)
+    kinds = {f.name: trades.kind_of(f) for f in tmp_path.iterdir()}
+    assert kinds == {"order-history.csv": "orders", "balance-history.csv": "balance", "activity-log.csv": "activity"}
+
+
+def test_trades_are_anchored_on_the_balance_history(tmp_path):
+    t = real_layout(tmp_path)
+    old, yen, gold, still_open = (t.iloc[i] for i in range(4))
+
+    # Closed before the order history begins: counted, but with no entry time.
+    assert pd.isna(old["entry_time"]) and old["pnl"] == 10000 and old["entry_fills"] == 0
+
+    # Scaled in with two market orders; bracket orders give the stop and target.
+    assert yen["instrument"] == "GBPJPY" and yen["direction"] == "buy" and yen["entry_fills"] == 2
+    assert yen["entry_time"] == pd.Timestamp("2025-06-03 12:00:01", tz="UTC")  # 08:00:01 New York
+    assert (yen["stop"], yen["target"], yen["exit_reason"]) == (199.0, 206.0, "stop")
+    assert yen["planned_rr"] == pytest.approx(5.8 / 1.2) and yen["r"] == pytest.approx(-1.21 / 1.2)
+    assert yen["risk_pct"] == pytest.approx(100 * 1.2 * 300 * 0.0069 / 100000)
+
+    # Entered on a stop order, added later, stop moved to break-even: the activity log
+    # still knows the stop the trade started with.
+    assert gold["direction"] == "sell" and gold["entry"] == 2020.0 and gold["entry_type"] == "stop order"
+    assert (gold["stop"], gold["stop_final"], bool(gold["stop_trailed"])) == (2062.0, 2021.0, True)
+    assert gold["exit_reason"] == "target" and gold["r"] == pytest.approx(119.8 / 42)
+
+    # Filled after the last close on the symbol: a position that is still open.
+    assert still_open["exit_reason"] == "open" and still_open["direction"] == "sell" and still_open["entry"] == 2050.0
+
+
+def test_a_moved_stop_is_not_mistaken_for_the_original_one(tmp_path):
+    gold = real_layout(tmp_path, with_activity=False).iloc[2]
+    # Without the activity log only the final stop (2021, above the 2020 average entry but
+    # below the 2040 first fill) is visible. It must not be used to measure risk.
+    assert pd.isna(gold["stop"]) and pd.isna(gold["r"]) and gold["stop_final"] == 2021.0
