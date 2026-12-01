@@ -1,7 +1,10 @@
 """Read a TradingView Paper Trading export and rebuild the trades you took.
 
-TradingView's trading panel exports one CSV per tab. Three of them are used:
+TradingView's trading panel exports one CSV per tab. These are used:
 
+- **Trade history**: one entry row and one exit row per trade, with times, prices
+  and profit, for the whole life of the account. When present it is the list of
+  trades, and the files below only add stops, targets and order types.
 - **Balance history**: one row per closed position, with size, average entry
   price, exit price and profit. This is the authoritative list of trades.
 - **Order history**: every order with its fill price and times. It supplies
@@ -81,6 +84,8 @@ def _to_utc(col: pd.Series, tz: str) -> pd.Series:
 def kind_of(path) -> str:
     """Which TradingView export a file is, judged by its header."""
     cols = {_norm(c) for c in pd.read_csv(path, dtype=str, nrows=0, encoding="utf-8-sig").columns}
+    if "trade number" in cols:
+        return "trades"
     if {"balance before", "action"} <= cols:
         return "balance"
     if cols == {"time", "text"}:
@@ -322,6 +327,76 @@ def build_from_balance(orders: pd.DataFrame, balance: pd.DataFrame, activity: pd
     return out.sort_values("exit_time", kind="stable", na_position="last").reset_index(drop=True)
 
 
+def read_trade_history(path: str | Path, tz: str = "UTC") -> pd.DataFrame:
+    """One row per trade from the Trade history export (an entry row and an exit row each)."""
+    raw = _read_raw(path)
+    raw.columns = [_norm(c) for c in raw.columns]
+    when = pd.to_datetime(raw["date and time"], format="%b %d, %Y, %H:%M", errors="coerce")
+    raw["t"] = when.dt.tz_localize(tz, ambiguous="NaT", nonexistent="NaT").dt.tz_convert("UTC")
+    raw["px"] = raw["price"].map(_num)
+    start = None
+    rows = []
+    for _, g in raw.groupby("trade number", sort=False):
+        ent, ex = g[g["type"].str.startswith("Entry")], g[g["type"].str.startswith("Exit")]
+        if ent.empty:
+            continue
+        e = ent.iloc[0]
+        x = ex.iloc[0] if len(ex) else None
+        closed = x is not None and pd.notna(x["t"])
+        pnl, cum, pct = _num(e["net pnl usd"]), _num(e["cumulative pnl usd"]), _num(e["cumulative pnl %"])
+        if start is None and pct:
+            start = round(cum / (pct / 100), -2)  # the starting balance, from the first trade
+        rows.append({
+            "symbol": e["symbol"], "d": 1 if "long" in e["type"] else -1, "qty": _num(e["size (qty)"]),
+            "entry_time": e["t"], "entry": e["px"], "entry_oid": str(e["order id"]),
+            "exit_time": x["t"] if closed else pd.NaT, "exit": x["px"] if closed else float("nan"),
+            "exit_oid": str(x["order id"]) if closed else "",
+            "pnl": pnl if closed else float("nan"), "cum": cum,
+        })
+    t = pd.DataFrame(rows)
+    t["balance_before"] = (start or 0.0) + t["cum"] - t["pnl"].fillna(0.0)
+    return t.sort_values("entry_time", kind="stable").reset_index(drop=True)
+
+
+def build_from_trade_history(hist: pd.DataFrame, orders: pd.DataFrame | None = None,
+                             activity: pd.DataFrame | None = None) -> pd.DataFrame:
+    """Trades from the trade history; stops, targets and order types from the other exports where they reach."""
+    by_id = orders.drop_duplicates("oid").set_index("oid") if orders is not None else None
+    minute = pd.Timedelta(seconds=61)  # the trade history is only precise to the minute
+    rows = []
+    for h in hist.itertuples():
+        d, closed = h.d, pd.notna(h.exit_time)
+        points = d * (h.exit - h.entry) if closed else float("nan")
+        row = {
+            "symbol": h.symbol, "direction": "buy" if d > 0 else "sell", "qty": h.qty, "entry_time": h.entry_time,
+            "entry": h.entry, "exit_time": h.exit_time, "exit": h.exit, "stop": float("nan"), "target": float("nan"),
+            "stop_final": float("nan"), "stop_trailed": False, "entry_fills": 1, "entry_type": None,
+            "exit_reason": "unknown" if closed else "open", "pnl": h.pnl, "balance_before": h.balance_before,
+            "points": points,
+        }
+        first_fill, start = h.entry, h.entry_time - minute
+        if by_id is not None:
+            if h.entry_oid in by_id.index:
+                o = by_id.loc[h.entry_oid]
+                first_fill = o["fill"] if pd.notna(o["fill"]) else h.entry
+                start = min(o["placed"], o["closed"]) - minute  # a resting order carries its bracket from placement
+                row.update(entry_time=o["closed"], entry_type="stop order" if "stop" in o["type"] else o["type"])
+            if closed and h.exit_oid in by_id.index:
+                row["exit_reason"] = _reason(by_id.loc[h.exit_oid, "type"])
+            so = orders[orders["symbol"] == h.symbol]
+            sa = activity[activity["symbol"] == h.symbol] if activity is not None else None
+            end = h.exit_time + minute if closed else pd.Timestamp("2200-01-01", tz="UTC")
+            if len(so) or (sa is not None and len(sa)):
+                row.update(_protection(so, sa, d, h.entry, start, end, first_fill))
+        # money per point, from the trade's own profit (handles pairs not quoted in USD)
+        rate = h.pnl / (points * h.qty) if closed and points and h.qty else float("nan")
+        row.update(_risk(row, d, rate))
+        rows.append(row)
+    out = pd.DataFrame(rows, columns=TRADE_COLUMNS)
+    out["instrument"] = out["symbol"].map(_instrument)
+    return out.sort_values("entry_time", kind="stable").reset_index(drop=True)
+
+
 def _reason(order_type: str) -> str:
     return "stop" if "stop" in order_type else "target" if ("limit" in order_type or "profit" in order_type) else "manual"
 
@@ -376,15 +451,17 @@ def import_files(paths: list[str | Path], tz: str = "UTC") -> pd.DataFrame:
         p = Path(p)
         for f in sorted(p.glob("*.csv")) if p.is_dir() else [p]:
             found.setdefault(kind_of(f), f)
-    if "orders" not in found:
+    orders = read_orders(found["orders"], tz) if "orders" in found else None
+    activity = read_activity(found["activity"], tz) if "activity" in found else None
+    if "trades" in found:  # the most complete source: every trade with both times
+        return build_from_trade_history(read_trade_history(found["trades"], tz), orders, activity)
+    if orders is None:
         raise ValueError(
-            "No Order history export found among: " + ", ".join(str(p) for p in paths)
-            + "\n  In TradingView: Trading Panel -> History tab -> Export data."
+            "No Trade history or Order history export found among: " + ", ".join(str(p) for p in paths)
+            + "\n  In TradingView: Trading Panel -> account menu -> Export data."
         )
-    orders = read_orders(found["orders"], tz)
     if "balance" not in found:
         return build_trades(orders)
-    activity = read_activity(found["activity"], tz) if "activity" in found else None
     return build_from_balance(orders, read_balance(found["balance"], tz), activity)
 
 

@@ -32,21 +32,20 @@ command (`python -m icc scan USDJPY BTCUSD`); any six-letter forex pair works.
 ## Teach it your trades
 
 1. In TradingView open the **Trading Panel** on your **Paper Trading** account.
-2. In the **History** tab, scroll to the bottom first: the export only contains the rows
-   that are loaded on screen (about 100 orders), so older trades are cut off otherwise.
-3. Account menu → **Export data…** and export **Order history**, **Balance history** and
-   **Activity log**. Put the files in `data/tradingview/`.
+2. Account menu → **Export data…** and export **Trade history** (every trade with its entry
+   and exit), plus **Order history** and **Activity log** (stops and targets). Put the files
+   in `data/tradingview/`.
 
 ```bash
 python -m icc import-trades data/tradingview     # times are read as US Eastern; change with --tz
 python -m icc learn
 ```
 
-`import-trades` takes the balance history as the list of closed trades, then finds each
-trade's entry fills, stop and target in the order history. An entry is only accepted when
-its size and average price reproduce the balance history exactly; a trade whose orders are
-missing from the export is kept for the statistics but has no entry time. The activity log
-tells the stop a trade started with apart from where it was later moved.
+`import-trades` works out which export each file is from its header. The trade history is
+the list of trades. The order history and activity log only hold the most recent 50–100
+rows, so they add the stop, target and order type to recent trades; the activity log tells
+the stop a trade started with apart from where it was later moved. Futures symbols are
+mapped to their market (`MGC1!` → gold, `MNQM2026` → Nasdaq).
 
 `learn` then:
 

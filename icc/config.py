@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
@@ -91,6 +92,9 @@ INSTRUMENTS: dict[str, Instrument] = {
         Instrument("USDCAD", "USDCAD=X", "fx"),
         Instrument("GBPJPY", "GBPJPY=X", "fx"),
         Instrument("BTCUSD", "BTC-USD", "crypto"),
+        Instrument("ETHUSD", "ETH-USD", "crypto"),
+        Instrument("SOLUSD", "SOL-USD", "crypto"),
+        Instrument("US500", "ES=F", "index", "S&P 500 futures used as proxy for the cash index"),
         Instrument("US30", "YM=F", "index", "Dow futures used as proxy for the cash index"),
         Instrument("NAS100", "NQ=F", "index", "Nasdaq futures used as proxy for the cash index"),
         Instrument("USOIL", "CL=F", "energy", "WTI crude futures"),
@@ -99,14 +103,23 @@ INSTRUMENTS: dict[str, Instrument] = {
 
 DEFAULT_WATCHLIST = ["XAUUSD", "XAGUSD", "EURUSD", "GBPUSD", "BTCUSD"]
 
-_ALIASES = {"GOLD": "XAUUSD", "SILVER": "XAGUSD", "BTCUSDT": "BTCUSD", "XBTUSD": "BTCUSD", "BTC": "BTCUSD",
-            "NDAQ100": "NAS100", "US100": "NAS100", "USTEC": "NAS100", "DJ30": "US30", "WTI": "USOIL"}
+_ALIASES = {
+    "GOLD": "XAUUSD", "GC": "XAUUSD", "MGC": "XAUUSD",
+    "SILVER": "XAGUSD", "SI": "XAGUSD", "SIL": "XAGUSD",
+    "BTCUSDT": "BTCUSD", "XBTUSD": "BTCUSD", "BTC": "BTCUSD",
+    "NDAQ100": "NAS100", "US100": "NAS100", "USTEC": "NAS100", "NQ": "NAS100", "MNQ": "NAS100",
+    "DJ30": "US30", "YM": "US30", "MYM": "US30",
+    "SPX500": "US500", "ES": "US500", "MES": "US500",
+    "WTI": "USOIL", "CL": "USOIL", "MCL": "USOIL",
+}
 
 
 def resolve(symbol: str) -> Instrument:
     """Map a TradingView-style symbol ('OANDA:XAUUSD', 'BTCUSDT.P') to an instrument."""
     s = symbol.upper().split(":")[-1].replace("/", "").replace("-", "").replace("_", "")
     s = s.removesuffix(".P")
+    s = re.sub(r"\d!$", "", s)  # continuous futures such as MGC1!
+    s = re.sub(r"[FGHJKMNQUVXZ]20\d\d$", "", s)  # dated futures such as CLM2026, BTCUSDZ2025
     s = _ALIASES.get(s, s)
     if s in INSTRUMENTS:
         return INSTRUMENTS[s]

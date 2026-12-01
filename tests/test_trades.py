@@ -136,3 +136,38 @@ def test_a_moved_stop_is_not_mistaken_for_the_original_one(tmp_path):
     # Without the activity log only the final stop (2021, above the 2020 average entry but
     # below the 2040 first fill) is visible. It must not be used to measure risk.
     assert pd.isna(gold["stop"]) and pd.isna(gold["r"]) and gold["stop_final"] == 2021.0
+
+
+# --- the Trade history export: one entry row and one exit row per trade ---------------------
+
+TRADE_HISTORY = """Symbol,Trade number,Type,Date and time,Order ID,Signal,Price,Size (qty),Size (value),Net PnL USD,Return %,Commission USD,Cumulative PnL USD,Cumulative PnL %
+COMEX_MINI:MGC1!,1,Exit long,"May 20, 2025, 12:00",91,91,2100,100,200000,10000,5,0,10000,10
+COMEX_MINI:MGC1!,1,Entry long,"May 19, 2025, 03:30",90,90,2000,100,200000,10000,5,0,10000,10
+FX:GBPJPY,2,Exit long,"Jun 04, 2025, 02:00",4,4,198.99,300,60060,-2.5,-0.6,0,9997.5,10
+FX:GBPJPY,2,Entry long,"Jun 03, 2025, 08:00",1,1,200.2,300,60060,-2.5,-0.6,0,9997.5,10
+FX:XAUUSD,3,Exit short,"Jun 13, 2025, 15:00",7,7,1900.2,20,40400,2396,5.9,0,12393.5,12.39
+FX:XAUUSD,3,Entry short,"Jun 10, 2025, 09:00",5,5,2020,20,40400,2396,5.9,0,12393.5,12.39
+FX:XAUUSD,4,Exit short,Open,,Open,—,10,20500,0,,0,12393.5,12.39
+FX:XAUUSD,4,Entry short,"Jun 20, 2025, 10:00",9,9,2050,10,20500,0,,0,12393.5,12.39
+"""
+
+
+def test_trade_history_gives_every_trade_and_the_other_exports_add_the_stops(tmp_path):
+    (tmp_path / "trade-history.csv").write_text(TRADE_HISTORY)
+    alone = trades.import_files([tmp_path], tz="America/New_York")
+    assert list(alone["instrument"]) == ["XAUUSD", "GBPJPY", "XAUUSD", "XAUUSD"]  # MGC1! is gold
+    assert list(alone["exit_reason"]) == ["unknown", "unknown", "unknown", "open"]
+    assert alone["entry_time"].notna().all() and alone["stop"].isna().all()
+    assert alone.iloc[0]["entry_time"] == pd.Timestamp("2025-05-19 07:30", tz="UTC")
+    assert list(alone["balance_before"].round()) == [100000, 110000, 109998, 112394]
+
+    (tmp_path / "order-history.csv").write_text(ORDERS)
+    (tmp_path / "activity-log.csv").write_text(ACTIVITY)
+    full = trades.import_files([tmp_path], tz="America/New_York")
+    old, yen, gold, still_open = (full.iloc[i] for i in range(4))
+    assert pd.isna(old["stop"]) and old["pnl"] == 10000  # before the order history begins
+    assert (yen["stop"], yen["target"], yen["exit_reason"]) == (199.0, 206.0, "stop")
+    assert yen["entry_time"] == pd.Timestamp("2025-06-03 12:00:01", tz="UTC")  # to the second, from the order
+    assert yen["risk_pct"] == pytest.approx(100 * 2.5 * (1.2 / 1.21) / 109997.5, rel=1e-3)
+    assert (gold["entry_type"], gold["stop"], gold["stop_final"], gold["exit_reason"]) == ("stop order", 2062.0, 2021.0, "target")
+    assert still_open["exit_reason"] == "open" and pd.isna(still_open["pnl"])
