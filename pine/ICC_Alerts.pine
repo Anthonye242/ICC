@@ -9,7 +9,7 @@
 //                  (the low that launched an up-break, the high that launched a down-break).
 //   Continuation : a chart bar closes back through the indication level and through the
 //                  correction's last swing. That close is the entry.
-//   Stop         : beyond the correction extreme.   Target: the indication extreme.
+//   Stop         : beyond the correction extreme.   Target: the indication extreme, or a fixed R multiple.
 //
 // Alerts: create an alert on this indicator and choose "Any alert() function call" to get
 // messages with prices, or pick one of the named conditions.
@@ -26,6 +26,8 @@ minCorrBars = input.int(2, "Min chart bars in correction before an entry", minva
 trigMode    = input.string("structure", "Entry trigger", options=["structure", "reclaim", "either"])
 stopMode    = input.string("correction", "Stop reference", options=["correction", "creator"])
 stopBufAtr  = input.float(0.1, "Stop buffer, chart ATRs", minval=0, step=0.05)
+tpMode      = input.string("indication", "Target", options=["indication", "rr"])
+tpRR        = input.float(2.0, "Target reward:risk (when Target = rr)", minval=0.1, step=0.5)
 minRR       = input.float(1.0, "Min reward:risk to the target", minval=0, step=0.1)
 maxBars     = input.int(240, "Drop a setup after this many chart bars", minval=10)
 showLevels  = input.bool(true, "Draw setup and trade levels")
@@ -200,7 +202,8 @@ for j = 0 to 1
                     float stopRef = stopMode == "correction" ? corr : cre
                     float stopPx = stopRef - d * stopBufAtr * atrChart
                     float risk = d * (close - stopPx)
-                    float rr = risk > 0 ? d * (ext - close) / risk : 0.0
+                    float tgt = tpMode == "indication" ? ext : close + d * tpRR * risk
+                    float rr = risk > 0 ? d * (tgt - close) / risk : 0.0
                     if risk <= 0 or rr >= minRR
                         // consumed: either a valid entry, or an unusable stop
                         entered := true
@@ -211,9 +214,9 @@ for j = 0 to 1
                             tDir := d
                             tEntry := close
                             tStop := stopPx
-                            tTarget := ext
+                            tTarget := tgt
                             sigStop := stopPx
-                            sigTarget := ext
+                            sigTarget := tgt
                             sigRR := rr
                             if d > 0
                                 evBuy := true
