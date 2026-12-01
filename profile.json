@@ -16,14 +16,15 @@
     "tp_mode": "rr",
     "tp_rr": 6.5,
     "min_rr": 4.0,
+    "reentries": 0,
     "bias_filter": "off",
     "max_setup_bars": 240,
     "atr_len": 14
   },
   "learned_from": {
-    "trades": 14,
-    "matched": 6,
-    "score": 0.49411764705882355,
+    "trades": 158,
+    "matched": 33,
+    "score": 0.1363988633428055,
     "tolerance_hours": 12.0
   }
 }

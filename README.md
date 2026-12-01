@@ -65,12 +65,21 @@ public and they are your account history. Only `profile.json` (settings) is comm
 
 ## How this connects to TradingView
 
-It does not log in to TradingView, and cannot: TradingView offers no way for an outside
-program to read your account or place Paper Trading orders. The link is in two directions:
+Through TradingView's MCP connection, which on the current plan allows **10 requests a
+day**, so it is used sparingly. What it can do:
 
-- **TradingView → you.** The Pine indicator runs inside TradingView on your own chart and
-  raises the alerts there. You place the trade.
-- **Your history → the agent.** The CSV exports above. Re-export whenever you want it to
+- compile-check a Pine script and save it to the account (how `pine/ICC_Alerts.pine` got
+  there);
+- run a saved script on a symbol and return its latest values;
+- fetch candles from the exact feed you chart (e.g. `FXPRO:XAUUSD`);
+- create plain price alerts.
+
+What it cannot do: read the Paper Trading account, place orders, or create alerts on an
+indicator. So the two manual steps remain:
+
+- **The indicator alert** is created by you in TradingView (see Alerts below). After that
+  TradingView raises it on its own servers and you place the trade.
+- **Your history** reaches the agent as CSV exports. Re-export whenever you want it to
   relearn.
 
 The agent's own paper test (`python -m icc paper`) is a separate ledger kept in this repo,
@@ -82,10 +91,13 @@ an API (a demo account works); that is not built.
 **In TradingView (recommended).** It runs on TradingView's servers against the same
 price feed as your chart.
 
-1. Pine Editor → paste [pine/ICC_Alerts.pine](pine/ICC_Alerts.pine) → *Add to chart*, on a **1H** chart.
+1. The script is already saved in your TradingView account as **ICC - Indication,
+   Correction, Continuation** (Indicators → My scripts). Add it to a **1H** chart. It counts
+   as one of the 5 indicators your plan allows per chart.
 2. Create an alert → Condition: **ICC** → **Any alert() function call**. Messages carry
    entry, stop, target and reward:risk. Repeat per symbol.
-3. After `learn`, copy the values from `profile.json` into the indicator's inputs.
+3. To use the tuned settings, copy the values from `profile.json` into the indicator's
+   inputs. If you change `pine/ICC_Alerts.pine`, paste the new version into the Pine Editor.
 
 **From this repo.** `python -m icc scan --notify` sends new events to Telegram
 (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`) and/or Discord (`DISCORD_WEBHOOK_URL`), each
@@ -114,8 +126,12 @@ Feb 2024 – Nov 2026, in R before spread and commission (`python -m icc backtes
 
 Neither is a proven edge. The defaults are break-even. The tuned profile is slightly
 positive on paper, but it wins one trade in seven, lost money on GBPJPY, and its result
-rests on a small number of large winners over one period. It was fitted to only 14 trades
-and reproduces 6 of them, so treat it as provisional until more history is loaded.
+rests on a small number of large winners over one period.
+
+The profile is also not a copy of your trading. Fitted to 158 of your trades (Oct 2025 –
+Nov 2026), the best settings fire within 12 hours of 33 of them (21%), and only one in ten
+of its signals is a trade you took. The trades it does share with you were your better
+ones: 55% winners against 40% for the rest.
 
 ## Good to know
 
@@ -125,9 +141,9 @@ and reproduces 6 of them, so treat it as provisional until more history is loade
   or pass your own candles.
 - 4H and daily candles are built from hourly ones, anchored like TradingView: 17:00
   New York for forex and metals, 00:00 UTC for crypto.
-- The Pine script mirrors `icc/engine.py` but could not be compiled outside
-  TradingView. If the Pine Editor reports an error, the message and line number are
-  enough to fix it.
+- The Pine script mirrors `icc/engine.py`. It compiles in TradingView with no errors or
+  warnings and was test-run on `FXPRO:XAUUSD` 1H; it has not been compared bar-for-bar
+  with the Python engine, which runs on different candles.
 - Results are in R (1R = the amount risked on a trade). Position sizing and broker
   execution are deliberately not included yet.
 
