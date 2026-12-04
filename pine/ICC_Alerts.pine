@@ -13,7 +13,7 @@
 //
 // Alerts: create an alert on this indicator and choose "Any alert() function call" to get
 // messages with prices, or pick one of the named conditions.
-indicator("ICC - Indication, Correction, Continuation", shorttitle="ICC", overlay=true, max_labels_count=300)
+indicator("ICC - Indication, Correction, Continuation", shorttitle="ICC", overlay=true)
 
 // ---------------------------------------------------------------- inputs
 setupTf     = input.timeframe("240", "Setup timeframe (where the ICC is read)")
@@ -30,7 +30,10 @@ tpMode      = input.string("indication", "Target", options=["indication", "rr"])
 tpRR        = input.float(2.0, "Target reward:risk (when Target = rr)", minval=0.1, step=0.5)
 minRR       = input.float(1.0, "Min reward:risk to the target", minval=0, step=0.1)
 maxBars     = input.int(240, "Drop a setup after this many chart bars", minval=10)
-showLevels  = input.bool(true, "Draw setup and trade levels")
+showLevels  = input.bool(true, "Show the current setup / trade lines", group="Display")
+showStatus  = input.bool(true, "Show the status box", group="Display")
+showMarkers = input.bool(false, "Mark every indication (I) and dead setup (x)", group="Display")
+showShade   = input.bool(false, "Shade bars while a setup is correcting", group="Display")
 
 // ---------------------------------------------------------------- setup-timeframe data
 // Every value comes from the last CLOSED setup-timeframe bar, so nothing repaints.
@@ -86,6 +89,7 @@ var int   tDir    = 0        // open (virtual) trade: +1 buy, -1 sell, 0 flat
 var float tEntry  = na
 var float tStop   = na
 var float tTarget = na
+var int   tBar    = na
 
 bool  evBuy = false
 bool  evSell = false
@@ -212,6 +216,7 @@ for j = 0 to 1
                         array.set(sPhase, 1 - k, 0)
                         if risk > 0 and tDir == 0
                             tDir := d
+                            tBar := bar_index
                             tEntry := close
                             tStop := stopPx
                             tTarget := tgt
@@ -243,21 +248,72 @@ for j = 0 to 1
                     evIndDn := true
 
 // ---------------------------------------------------------------- drawing
+// Kept deliberately quiet: only what matters now. While a trade is open, its entry, stop and
+// target; otherwise the current setup's three levels. History shows the BUY / SELL signals only.
 int pk = primary > 0 ? 0 : 1
 bool lead = primary != 0 and array.get(sPhase, pk) > 0
-color leadCol = primary > 0 ? color.teal : color.maroon
-plot(showLevels and lead ? array.get(sLevel, pk) : na, "Indication level", color=color.new(color.blue, 0), style=plot.style_linebr, linewidth=2)
-plot(showLevels and lead ? array.get(sExt, pk) : na, "Indication extreme (target)", color=color.new(color.green, 20), style=plot.style_linebr)
-plot(showLevels and lead ? array.get(sCreator, pk) : na, "Creator (setup dead beyond)", color=color.new(color.purple, 20), style=plot.style_linebr)
-plot(showLevels and tDir != 0 ? tStop : na, "Trade stop", color=color.new(color.red, 0), style=plot.style_linebr)
-plot(showLevels and tDir != 0 ? tTarget : na, "Trade target", color=color.new(color.lime, 0), style=plot.style_linebr)
-bgcolor(lead and array.get(sPhase, pk) == 2 ? color.new(leadCol, 92) : na, title="Correction phase")
+int leadPhase = lead ? array.get(sPhase, pk) : 0
 
-plotshape(evIndUp, "Bullish indication", shape.triangleup, location.abovebar, color.new(color.teal, 40), size=size.tiny, text="I")
-plotshape(evIndDn, "Bearish indication", shape.triangledown, location.belowbar, color.new(color.maroon, 40), size=size.tiny, text="I")
-plotshape(evBuy, "ICC buy", shape.labelup, location.belowbar, color.teal, size=size.small, text="ICC BUY", textcolor=color.white)
-plotshape(evSell, "ICC sell", shape.labeldown, location.abovebar, color.maroon, size=size.small, text="ICC SELL", textcolor=color.white)
-plotshape(evInvalid, "Setup dead", shape.xcross, location.abovebar, color.gray, size=size.tiny)
+var line lnA = na
+var line lnB = na
+var line lnC = na
+var label lbA = na
+var label lbB = na
+var label lbC = na
+var table statusBox = table.new(position.top_right, 1, 1)
+
+// what the setup is waiting for, in words
+float leadLevel = array.get(sLevel, pk)
+float corrSw = primary > 0 ? lastEH : lastEL
+int corrSwBar = primary > 0 ? lastEHBar : lastELBar
+bool haveSw = not na(corrSw) and corrSwBar > array.get(sExtBar, pk)
+float trigPx = trigMode != "reclaim" and haveSw ? (primary > 0 ? math.max(leadLevel, corrSw) : math.min(leadLevel, corrSw)) : leadLevel
+string side = primary > 0 ? "BUY" : "SELL"
+string beyond = primary > 0 ? "above " : "below "
+string status = "ICC: no setup"
+if tDir != 0
+    status := "ICC: IN " + (tDir > 0 ? "BUY" : "SELL") + " from " + str.tostring(tEntry, format.mintick) + "\nstop " + str.tostring(tStop, format.mintick) + "   target " + str.tostring(tTarget, format.mintick)
+else if leadPhase == 1
+    status := "ICC " + side + " setup: indication\nNo trade yet. Wait for the pullback."
+else if leadPhase == 2
+    status := "ICC " + side + " setup: correction\n" + (trigMode == "structure" and not haveSw ? "Waiting for a swing to form in the pullback" : "Entry on a close " + beyond + str.tostring(trigPx, format.mintick))
+
+if barstate.islast
+    line.delete(lnA)
+    line.delete(lnB)
+    line.delete(lnC)
+    label.delete(lbA)
+    label.delete(lbB)
+    label.delete(lbC)
+    int tx = bar_index + 4
+    if showLevels and tDir != 0
+        lnA := line.new(tBar, tEntry, bar_index, tEntry, extend=extend.right, color=color.gray, width=1)
+        lnB := line.new(tBar, tStop, bar_index, tStop, extend=extend.right, color=color.red, width=2)
+        lnC := line.new(tBar, tTarget, bar_index, tTarget, extend=extend.right, color=color.green, width=2)
+        lbA := label.new(tx, tEntry, "Entry", style=label.style_none, textcolor=color.gray, size=size.small)
+        lbB := label.new(tx, tStop, "Stop", style=label.style_none, textcolor=color.red, size=size.small)
+        lbC := label.new(tx, tTarget, "Target", style=label.style_none, textcolor=color.green, size=size.small)
+    else if showLevels and lead
+        int x1 = array.get(sBorn, pk)
+        float yExt = array.get(sExt, pk)
+        float yCre = array.get(sCreator, pk)
+        lnA := line.new(x1, leadLevel, bar_index, leadLevel, extend=extend.right, color=color.blue, width=2)
+        lnB := line.new(x1, yExt, bar_index, yExt, extend=extend.right, color=color.green, width=1, style=line.style_dashed)
+        lnC := line.new(x1, yCre, bar_index, yCre, extend=extend.right, color=color.gray, width=1, style=line.style_dotted)
+        lbA := label.new(tx, leadLevel, side + " level", style=label.style_none, textcolor=color.blue, size=size.small)
+        lbB := label.new(tx, yExt, "Target", style=label.style_none, textcolor=color.green, size=size.small)
+        lbC := label.new(tx, yCre, "Setup dead", style=label.style_none, textcolor=color.gray, size=size.small)
+    if showStatus
+        table.cell(statusBox, 0, 0, status, text_color=color.white, bgcolor=color.new(tDir != 0 ? color.orange : lead ? (primary > 0 ? color.teal : color.maroon) : color.gray, 20), text_size=size.small, text_halign=text.align_left)
+    else
+        table.clear(statusBox, 0, 0)
+
+bgcolor(showShade and leadPhase == 2 ? color.new(primary > 0 ? color.teal : color.maroon, 92) : na, title="Correction phase")
+plotshape(evBuy, "ICC buy", shape.labelup, location.belowbar, color.teal, size=size.small, text="BUY", textcolor=color.white)
+plotshape(evSell, "ICC sell", shape.labeldown, location.abovebar, color.maroon, size=size.small, text="SELL", textcolor=color.white)
+plotshape(showMarkers and evIndUp, "Bullish indication", shape.triangleup, location.abovebar, color.new(color.teal, 40), size=size.tiny, text="I")
+plotshape(showMarkers and evIndDn, "Bearish indication", shape.triangledown, location.belowbar, color.new(color.maroon, 40), size=size.tiny, text="I")
+plotshape(showMarkers and evInvalid, "Setup dead", shape.xcross, location.abovebar, color.gray, size=size.tiny)
 
 // ---------------------------------------------------------------- alerts
 alertcondition(evBuy, "ICC buy entry", "ICC BUY {{ticker}} at {{close}} - continuation confirmed")

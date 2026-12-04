@@ -225,9 +225,20 @@ def write_report(path: Path, trades: pd.DataFrame, table: pd.DataFrame, ctx: pd.
 
 
 def learn(trades: pd.DataFrame, base: Config | None = None, tol_hours: float = 12.0, refresh: bool = True,
-          candles: dict[str, pd.DataFrame] | None = None, out_dir: Path = Path("."), force: bool = False) -> dict:
+          candles: dict[str, pd.DataFrame] | None = None, out_dir: Path = Path("."), force: bool = False,
+          min_hold_hours: float = 0.0) -> dict:
     base = base or Config()
     trades = trades[trades["instrument"].notna() & trades["entry_time"].notna()].reset_index(drop=True)
+    skipped_short = 0
+    if min_hold_hours > 0:
+        # Learn only from trades that were held: closed trades held at least this long. A trade
+        # still open counts once it has been open that long.
+        end = trades["exit_time"].fillna(pd.Timestamp.now(tz="UTC"))
+        held = (end - trades["entry_time"]) >= pd.Timedelta(hours=min_hold_hours)
+        skipped_short = int((~held).sum())
+        trades = trades[held].reset_index(drop=True)
+        if trades.empty:
+            raise ValueError(f"No trades were held for {min_hold_hours:g} hours or more.")
     if trades.empty:
         raise ValueError("No usable trades: none of the symbols were recognised.")
     if candles is None:
@@ -247,11 +258,15 @@ def learn(trades: pd.DataFrame, base: Config | None = None, tol_hours: float = 1
     apply = force or len(trades) >= MIN_TRADES
     if dropped:
         notes.append(f"{dropped} trades were older than the available candle history and were left out.")
+    if min_hold_hours > 0:
+        notes.append(f"Learned only from trades held at least {min_hold_hours:g} hours; "
+                     f"{skipped_short} shorter trades were left out.")
     write_report(out_dir / "reports" / "learn_report.md", trades, table, ctx, cfg, notes, tol_hours, apply)
     if apply:
         (out_dir / "profile.json").write_text(json.dumps({
             "config": cfg.to_dict(),
             "learned_from": {"trades": len(trades), "matched": int(table.iloc[0].your_trades_matched),
-                             "score": float(table.iloc[0].score), "tolerance_hours": tol_hours},
+                             "score": float(table.iloc[0].score), "tolerance_hours": tol_hours,
+                             "min_hold_hours": min_hold_hours},
         }, indent=2) + "\n")
     return {"config": cfg, "table": table, "context": ctx, "notes": notes, "applied": apply, "trades": len(trades)}

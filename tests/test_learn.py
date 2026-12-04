@@ -2,6 +2,7 @@ import json
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from icc import engine, learn
 from icc.config import Config, resolve
@@ -58,3 +59,18 @@ def test_a_handful_of_trades_does_not_change_the_settings(tmp_path):
     out = learn.learn(mine, candles={"BTCUSD": df}, out_dir=tmp_path)
     assert not out["applied"] and not (tmp_path / "profile.json").exists()
     assert "too few to tune on" in (tmp_path / "reports" / "learn_report.md").read_text()
+
+
+def test_learning_can_be_limited_to_trades_that_were_held(tmp_path):
+    df = random_walk(n=2500, seed=3)
+    mine = trades_taken_with(Config(min_rr=0, **TRUE), df)  # every trade here is held 28 to 30 hours
+    quick = mine.index[::2]
+    mine.loc[quick, "exit_time"] = mine.loc[quick, "entry_time"] + pd.Timedelta(hours=2)
+
+    out = learn.learn(mine, candles={"BTCUSD": df}, out_dir=tmp_path, min_hold_hours=12, force=True)
+    assert out["trades"] == len(mine) - len(quick)
+    assert any("shorter trades were left out" in n for n in out["notes"])
+    assert json.loads((tmp_path / "profile.json").read_text())["learned_from"]["min_hold_hours"] == 12
+
+    with pytest.raises(ValueError, match="held for 100 hours"):
+        learn.learn(mine, candles={"BTCUSD": df}, out_dir=tmp_path, min_hold_hours=100)

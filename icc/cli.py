@@ -107,7 +107,8 @@ def cmd_import(a) -> int:
 def cmd_learn(a) -> int:
     from . import learn as learn_mod
 
-    out = learn_mod.learn(trades_mod.load_trades(a.trades), tol_hours=a.tolerance, refresh=not a.offline, force=a.force)
+    out = learn_mod.learn(trades_mod.load_trades(a.trades), tol_hours=a.tolerance, refresh=not a.offline,
+                          force=a.force, min_hold_hours=a.min_hold)
     best = out["table"].iloc[0]
     print(f"{out['trades']} trades analysed; best rule settings reproduce {int(best.your_trades_matched)} of them "
           f"({best.recall:.0%}), with {best.precision:.0%} of their signals being trades you took.")
@@ -158,6 +159,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--trades", default="data/my_trades.csv")
     s.add_argument("--tolerance", type=float, default=12.0, help="hours between your entry and a signal to count as a match")
     s.add_argument("--offline", action="store_true")
+    s.add_argument("--min-hold", type=float, default=0.0, metavar="HOURS",
+                   help="learn only from trades held at least this many hours (e.g. 12 for swing trades)")
     s.add_argument("--force", action="store_true", help="apply settings even with very few trades")
     s.set_defaults(fn=cmd_learn)
 
