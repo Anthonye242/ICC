@@ -14,7 +14,7 @@
 //
 // Alerts: create an alert on this indicator and choose "Any alert() function call" to get
 // messages with prices, or pick one of the named conditions.
-indicator("ICC - Indication, Correction, Continuation", shorttitle="ICC v3", overlay=true)
+indicator("ICC - Indication, Correction, Continuation", shorttitle="ICC v4", overlay=true)
 
 // ---------------------------------------------------------------- inputs
 setupTf     = input.timeframe("240", "Setup timeframe (where the ICC is read)", display=display.none)
@@ -32,6 +32,7 @@ tpRR        = input.float(5.4, "Target reward:risk (when Target = rr)", minval=0
 minRR       = input.float(2.0, "Min reward:risk to the target", minval=0, step=0.1, display=display.none)
 maxBars     = input.int(240, "Drop a setup after this many chart bars", minval=10, display=display.none)
 showLevel   = input.bool(true, "Line at the entry level of the setup being watched", group="Display")
+showTag     = input.bool(true, "Name tag on that line (ICC buy / ICC sell)", group="Display")
 showDead    = input.bool(false, "Also show where that setup is dead", group="Display")
 showTrade   = input.bool(false, "Show stop and target while in a trade", group="Display")
 showStatus  = input.bool(false, "Status box", group="Display")
@@ -251,7 +252,7 @@ for j = 0 to 1
                     evIndDn := true
 
 // ---------------------------------------------------------------- drawing
-// Deliberately quiet. By default: a small arrow where a trade is entered, and one thin line at
+// Deliberately quiet. By default: a solid triangle where a trade is entered, and one tagged line at
 // the entry level of the setup being watched. Everything else is a Display option, off by default.
 int pk = primary > 0 ? 0 : 1
 bool lead = primary != 0 and array.get(sPhase, pk) > 0
@@ -262,6 +263,7 @@ color sellCol = color.orange
 var line lnLevel = na
 var line lnB = na
 var line lnC = na
+var label lbTag = na
 var table statusBox = table.new(position.top_right, 1, 1)
 
 // what the setup is waiting for, in words (status box only)
@@ -284,6 +286,7 @@ if barstate.islast
     line.delete(lnLevel)
     line.delete(lnB)
     line.delete(lnC)
+    label.delete(lbTag)
     if tDir != 0
         if showTrade
             lnB := line.new(tBar, tStop, bar_index, tStop, extend=extend.right, color=color.red, width=1)
@@ -291,8 +294,10 @@ if barstate.islast
     else if lead
         int x1 = array.get(sBorn, pk)
         if showLevel
-            // dotted while a trade is not possible yet (indication), solid once the setup is correcting
-            lnLevel := line.new(x1, leadLevel, bar_index, leadLevel, extend=extend.right, color=primary > 0 ? buyCol : sellCol, width=1, style=leadPhase == 2 ? line.style_solid : line.style_dotted)
+            // dashed while a trade is not possible yet (indication), solid once the setup is correcting
+            lnLevel := line.new(x1, leadLevel, bar_index, leadLevel, extend=extend.right, color=primary > 0 ? buyCol : sellCol, width=2, style=leadPhase == 2 ? line.style_solid : line.style_dashed)
+            if showTag
+                lbTag := label.new(bar_index + 3, leadLevel, primary > 0 ? "ICC buy" : "ICC sell", style=primary > 0 ? label.style_label_down : label.style_label_up, color=primary > 0 ? buyCol : sellCol, textcolor=color.white, size=size.small)
         if showDead
             float yCre = array.get(sCreator, pk)
             lnC := line.new(x1, yCre, bar_index, yCre, extend=extend.right, color=color.gray, width=1, style=line.style_dotted)
@@ -300,8 +305,8 @@ if barstate.islast
         table.cell(statusBox, 0, 0, status, text_color=color.white, bgcolor=color.new(tDir != 0 ? color.gray : lead ? (primary > 0 ? buyCol : sellCol) : color.gray, 20), text_size=size.small, text_halign=text.align_left)
 
 bgcolor(showShade and leadPhase == 2 ? color.new(primary > 0 ? buyCol : sellCol, 92) : na, title="Correction phase")
-plotshape(evBuy, "ICC buy", shape.arrowup, location.belowbar, buyCol, size=size.small, display=display.pane)
-plotshape(evSell, "ICC sell", shape.arrowdown, location.abovebar, sellCol, size=size.small, display=display.pane)
+plotshape(evBuy, "ICC buy", shape.triangleup, location.belowbar, buyCol, size=size.small, display=display.pane)
+plotshape(evSell, "ICC sell", shape.triangledown, location.abovebar, sellCol, size=size.small, display=display.pane)
 plotshape(showMarkers and evIndUp, "Bullish indication", shape.triangleup, location.abovebar, color.new(buyCol, 40), size=size.tiny, text="I", display=display.pane)
 plotshape(showMarkers and evIndDn, "Bearish indication", shape.triangledown, location.belowbar, color.new(sellCol, 40), size=size.tiny, text="I", display=display.pane)
 plotshape(showMarkers and evInvalid, "Setup dead", shape.xcross, location.abovebar, color.gray, size=size.tiny, display=display.pane)

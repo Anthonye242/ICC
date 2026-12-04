@@ -107,15 +107,15 @@ price feed as your chart.
 
 1. The script is already saved in your TradingView account as **ICC - Indication,
    Correction, Continuation** (Indicators → My scripts). Add it to a **1H** chart. Its name on
-   the chart reads **ICC v3**; if it reads anything else, an older copy is on the chart.
-2. Create an alert → Condition: **ICC v3** → **Any alert() function call**. Messages carry
+   the chart reads **ICC v4**; if it reads anything else, an older copy is on the chart.
+2. Create an alert → Condition: **ICC v4** → **Any alert() function call**. Messages carry
    entry, stop, target and reward:risk. Repeat per symbol.
-3. The indicator is deliberately quiet. By default it draws only a small arrow where it
-   enters a trade (blue up for a buy, orange down for a sell) and one thin line at the entry
-   level of the setup it is watching: dotted while no trade is possible yet, solid once the
-   setup is pulling back. Stop and target lines, the "setup dead" line, a status box,
-   history markers and shading are all switches under its Display settings, off by default.
-   Its default inputs are the tuned settings in `profile.json`.
+3. The indicator is deliberately quiet. By default it draws only a solid triangle where it
+   enters a trade (blue up for a buy, orange down for a sell) and one line, tagged "ICC buy"
+   or "ICC sell", at the entry level of the setup it is watching: dashed while no trade is
+   possible yet, solid once the setup is pulling back. Stop and target lines, the "setup
+   dead" line, a status box, history markers and shading are all switches under its Display
+   settings, off by default. Its default inputs are the tuned settings in `profile.json`.
 
 **From this repo.** `python -m icc scan --notify` sends new events to Telegram
 (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`) and/or Discord (`DISCORD_WEBHOOK_URL`), each
