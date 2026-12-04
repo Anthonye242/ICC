@@ -14,17 +14,18 @@
     "stop_mode": "correction",
     "stop_buffer_atr": 0.1,
     "tp_mode": "rr",
-    "tp_rr": 6.5,
-    "min_rr": 4.0,
+    "tp_rr": 5.4,
+    "min_rr": 2.0,
     "reentries": 0,
     "bias_filter": "off",
     "max_setup_bars": 240,
     "atr_len": 14
   },
   "learned_from": {
-    "trades": 158,
-    "matched": 33,
-    "score": 0.1363988633428055,
-    "tolerance_hours": 12.0
+    "trades": 86,
+    "matched": 24,
+    "score": 0.13419816595839856,
+    "tolerance_hours": 12.0,
+    "min_hold_hours": 12.0
   }
 }

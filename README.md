@@ -86,6 +86,20 @@ The agent's own paper test (`python -m icc paper`) is a separate ledger kept in 
 not your TradingView paper account. Trading automatically would need a broker that offers
 an API (a demo account works); that is not built.
 
+## Testing with your computer off
+
+Nothing has to stay running for the paper test. The ledger only stores its start date;
+each time it is opened, the engine replays every hourly candle since then, so trades the
+agent would have taken while everything was off are all there.
+
+Two things do run on other people's servers:
+
+- **Alerts:** once created, a TradingView alert runs on TradingView's servers.
+- **An hourly record:** [.github/workflows/icc-scan.yml](.github/workflows/icc-scan.yml) runs
+  the scan and the ledger every hour on GitHub and shows them on each run's Summary page.
+  It needs this code on the `main` branch and the repository variable
+  `ICC_ALERTS_ENABLED = true`. Add Telegram or Discord secrets to get entries on your phone.
+
 ## Alerts
 
 **In TradingView (recommended).** It runs on TradingView's servers against the same
@@ -96,8 +110,9 @@ price feed as your chart.
    as one of the 5 indicators your plan allows per chart.
 2. Create an alert → Condition: **ICC** → **Any alert() function call**. Messages carry
    entry, stop, target and reward:risk. Repeat per symbol.
-3. To use the tuned settings, copy the values from `profile.json` into the indicator's
-   inputs. If you change `pine/ICC_Alerts.pine`, paste the new version into the Pine Editor.
+3. The indicator's default inputs are the tuned settings in `profile.json`. It draws only
+   the current setup (or open trade) and the BUY / SELL signals; history markers and
+   shading can be switched on under its Display settings.
 
 **From this repo.** `python -m icc scan --notify` sends new events to Telegram
 (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`) and/or Discord (`DISCORD_WEBHOOK_URL`), each
@@ -122,16 +137,16 @@ Feb 2024 – Nov 2026, in R before spread and commission (`python -m icc backtes
 | Settings | Trades | Winners | Per trade | Worst losing run |
 |---|---|---|---|---|
 | Rulebook defaults (target = indication extreme), 5 markets | 281 | 40% | +0.01R | 9 |
-| Current `profile.json` (target 6.5R, larger swings), 6 markets | 586 | 15% | +0.11R | 27 |
+| Current `profile.json` (target 5.4R, larger swings), 6 markets | 657 | 16% | +0.04R | 30 |
 
-Neither is a proven edge. The defaults are break-even. The tuned profile is slightly
-positive on paper, but it wins one trade in seven, lost money on GBPJPY, and its result
-rests on a small number of large winners over one period.
+Neither is a proven edge. The defaults are break-even, and so, within noise, is the tuned
+profile: it wins one trade in six, is positive on gold and silver, negative on GBPJPY and
+EURUSD, and its result rests on a small number of large winners.
 
-The profile is also not a copy of your trading. Fitted to 158 of your trades (Oct 2025 –
-Nov 2026), the best settings fire within 12 hours of 33 of them (21%), and only one in ten
-of its signals is a trade you took. The trades it does share with you were your better
-ones: 55% winners against 40% for the rest.
+The profile is also not a copy of your trading. It was fitted to the 86 trades you held 12
+hours or longer (Oct 2025 – Nov 2026): the best settings fire within 12 hours of 24 of
+them (28%), and about one in eleven of its signals is a trade you took. Refit with
+`python -m icc learn --min-hold 12` after a fresh export.
 
 ## Good to know
 

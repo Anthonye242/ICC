@@ -3,6 +3,7 @@
 //
 // TradingView port of the rules in docs/ICC_RULEBOOK.md (same logic as icc/engine.py).
 // Put it on a 1H chart with the setup timeframe left at 4H. It works on closed bars only.
+// Input defaults are the settings in profile.json (learned from trades held 12 hours or more).
 //
 //   Indication   : price breaks the latest setup-timeframe swing high / low. No trade here.
 //   Correction   : price pulls back. The setup dies if price goes through the "creator"
@@ -17,18 +18,18 @@ indicator("ICC - Indication, Correction, Continuation", shorttitle="ICC", overla
 
 // ---------------------------------------------------------------- inputs
 setupTf     = input.timeframe("240", "Setup timeframe (where the ICC is read)")
-setupN      = input.int(3, "Setup swing size (bars each side)", minval=1)
-entryN      = input.int(2, "Entry swing size (chart bars each side)", minval=1)
+setupN      = input.int(5, "Setup swing size (bars each side)", minval=1)
+entryN      = input.int(3, "Entry swing size (chart bars each side)", minval=1)
 breakMode   = input.string("wick", "Indication breakout by", options=["wick", "close"])
-minRetrace  = input.float(0.25, "Correction: min pullback, fraction of the leg", minval=0, step=0.05)
+minRetrace  = input.float(0.4, "Correction: min pullback, fraction of the leg", minval=0, step=0.05)
 minPullAtr  = input.float(1.0, "Correction: min pullback, setup-timeframe ATRs", minval=0, step=0.1)
 minCorrBars = input.int(2, "Min chart bars in correction before an entry", minval=0)
-trigMode    = input.string("structure", "Entry trigger", options=["structure", "reclaim", "either"])
+trigMode    = input.string("either", "Entry trigger", options=["structure", "reclaim", "either"])
 stopMode    = input.string("correction", "Stop reference", options=["correction", "creator"])
 stopBufAtr  = input.float(0.1, "Stop buffer, chart ATRs", minval=0, step=0.05)
-tpMode      = input.string("indication", "Target", options=["indication", "rr"])
-tpRR        = input.float(2.0, "Target reward:risk (when Target = rr)", minval=0.1, step=0.5)
-minRR       = input.float(1.0, "Min reward:risk to the target", minval=0, step=0.1)
+tpMode      = input.string("rr", "Target", options=["indication", "rr"])
+tpRR        = input.float(5.4, "Target reward:risk (when Target = rr)", minval=0.1, step=0.5)
+minRR       = input.float(2.0, "Min reward:risk to the target", minval=0, step=0.1)
 maxBars     = input.int(240, "Drop a setup after this many chart bars", minval=10)
 showLevels  = input.bool(true, "Show the current setup / trade lines", group="Display")
 showStatus  = input.bool(true, "Show the status box", group="Display")
