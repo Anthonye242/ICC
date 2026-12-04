@@ -2,9 +2,9 @@
 // ICC - Indication, Correction, Continuation
 //
 // TradingView port of the rules in docs/ICC_RULEBOOK.md (same logic as icc/engine.py).
-// Works on any chart timeframe: the chart is where entries are taken, and the setup is read one
-// step above it (15m -> 1H, 1H -> 4H, 4H -> Daily, Daily -> Weekly, Weekly -> Monthly, Monthly ->
-// Quarterly) unless a setup timeframe is chosen by hand. It works on closed bars only.
+// Works on any chart timeframe. The chart is where entries are taken. The setup is read on the 4H
+// for charts of 4H and below (15m, 1H, 4H), and on the chart's own timeframe above that (Daily,
+// Weekly, Monthly), unless a setup timeframe is chosen by hand. It works on closed bars only.
 // Input defaults are the settings in profile.json (learned from 1H entries on 4H setups).
 //
 //   Indication   : price breaks the latest setup-timeframe swing high / low. No trade here.
@@ -16,10 +16,10 @@
 //
 // Alerts: create an alert on this indicator and choose "Any alert() function call" to get
 // messages with prices, or pick one of the named conditions.
-indicator("ICC - Indication, Correction, Continuation", shorttitle="ICC v6", overlay=true)
+indicator("ICC - Indication, Correction, Continuation", shorttitle="ICC v7", overlay=true)
 
 // ---------------------------------------------------------------- inputs
-setupTfIn   = input.timeframe("", "Setup timeframe (Chart = automatic, one step above the chart)", display=display.none)
+setupTfIn   = input.timeframe("", "Setup timeframe (Chart = automatic: 4H for charts up to 4H, else the chart's own)", display=display.none)
 setupNIn    = input.int(5, "Setup swing size (bars each side; fewer are used on daily and weekly setups)", minval=1, display=display.none)
 entryN      = input.int(3, "Entry swing size (chart bars each side)", minval=1, display=display.none)
 breakMode   = input.string("wick", "Indication breakout by", options=["wick", "close"], display=display.none)
@@ -34,7 +34,8 @@ tpRR        = input.float(5.4, "Target reward:risk (when Target = rr)", minval=0
 minRR       = input.float(2.0, "Min reward:risk to the target", minval=0, step=0.1, display=display.none)
 maxBars     = input.int(240, "Drop a setup after this many chart bars", minval=10, display=display.none)
 showLevel   = input.bool(true, "Indication level of the setup being watched", group="Display")
-showICC     = input.bool(true, "Its correction and continuation levels too", group="Display")
+showICC     = input.bool(true, "Its correction zone and continuation level too", group="Display")
+showNext    = input.bool(true, "Next levels to break when no setup is live", group="Display")
 showTag     = input.bool(true, "Name tags on those lines", group="Display")
 showDead    = input.bool(false, "Also show where that setup is dead", group="Display")
 showTrade   = input.bool(false, "Show stop and target while in a trade", group="Display")
@@ -43,9 +44,9 @@ showMarkers = input.bool(false, "Mark every indication (I) and dead setup (x)", 
 showShade   = input.bool(false, "Shade bars while a setup is correcting", group="Display")
 
 // ---------------------------------------------------------------- which timeframe holds the setup
-// Automatic: one step above the chart, the way the Daily / 4H / 1H stack is read.
+// Automatic: the 4H for any chart of 4H or below, otherwise the chart's own timeframe.
 int chartSec = timeframe.in_seconds()
-string autoTf = chartSec <= 900 ? "60" : chartSec <= 3600 ? "240" : chartSec <= 14400 ? "D" : chartSec <= 86400 ? "W" : chartSec <= 604800 ? "M" : chartSec <= 2700000 ? "3M" : "12M"
+string autoTf = chartSec <= 14400 ? "240" : timeframe.period
 string setupTf = setupTfIn == "" ? autoTf : setupTfIn
 int setupSec = timeframe.in_seconds(setupTf)
 // A swing needs this many bars on each side. Five weekly bars each side would take months to
@@ -68,14 +69,18 @@ var float refHi   = na   // latest unbroken setup-timeframe swing high
 var float refLo   = na
 var float sinceLo = na   // lowest low since refHi formed: the creator of an up-break
 var float sinceHi = na
+var int   refHiBar = na  // chart bar on which each reference swing was confirmed
+var int   refLoBar = na
 
 if newHtf
     if not na(hPH)
         refHi   := hPH
         sinceLo := hLowAfter
+        refHiBar := bar_index
     if not na(hPL)
         refLo   := hPL
         sinceHi := hHighAfter
+        refLoBar := bar_index
 sinceLo := na(sinceLo) ? low : math.min(sinceLo, low)
 sinceHi := na(sinceHi) ? high : math.max(sinceHi, high)
 
@@ -112,6 +117,14 @@ var float tEntry  = na
 var float tStop   = na
 var float tTarget = na
 var int   tBar    = na
+// the setup the open trade came from, so its levels can stay on the chart during the trade
+var float tLevel   = na
+var float tCorr    = na
+var float tCont    = na
+var int   tBorn    = na
+var int   tContBar = na
+var int   tCorrBar = na
+var bool  tTouched = false
 
 bool  evBuy = false
 bool  evSell = false
@@ -242,6 +255,13 @@ for j = 0 to 1
                             tEntry := close
                             tStop := stopPx
                             tTarget := tgt
+                            tLevel := lvl
+                            tCorr := corr
+                            tCont := ext
+                            tBorn := array.get(sBorn, k)
+                            tContBar := array.get(sExtBar, k)
+                            tCorrBar := corrStart
+                            tTouched := array.get(sTouched, k)
                             sigStop := stopPx
                             sigTarget := tgt
                             sigRR := rr
@@ -270,9 +290,11 @@ for j = 0 to 1
                     evIndDn := true
 
 // ---------------------------------------------------------------- drawing
-// Kept quiet. By default: a solid triangle where a trade is entered, and the three ICC levels of the
-// one setup being watched (indication, correction, continuation), blue for a buy setup and orange
-// for a sell setup. Nothing from past setups stays on the chart.
+// Kept quiet: only what matters now, nothing from past setups.
+//   - a live setup: its indication line, correction zone and continuation line
+//   - otherwise an open trade: the same three levels of the setup it came from
+//   - otherwise: the next swing high / low whose break would start a new indication
+// Blue is the buy side, orange the sell side. A solid triangle marks each entry.
 int pk = primary > 0 ? 0 : 1
 bool lead = primary != 0 and array.get(sPhase, pk) > 0
 int leadPhase = lead ? array.get(sPhase, pk) : 0
@@ -280,13 +302,18 @@ color buyCol = color.blue
 color sellCol = color.orange
 
 var line lnLevel = na
-var line lnB = na
-var line lnC = na
-var label lbTag = na
-var line lnCorr = na
 var line lnCont = na
+var line lnDead = na
+var line lnStop = na
+var line lnTarget = na
+var line lnNextHi = na
+var line lnNextLo = na
+var label lbTag = na
 var label lbCorr = na
 var label lbCont = na
+var label lbNextHi = na
+var label lbNextLo = na
+var box bxCorr = na
 var table statusBox = table.new(position.top_right, 1, 1)
 
 // what the setup is waiting for, in words (status box only)
@@ -305,45 +332,72 @@ else if leadPhase == 1
 else if leadPhase == 2
     status := "ICC " + side + " setup (" + setupName + "): correction\n" + (trigMode == "structure" and not haveSw ? "Waiting for a swing to form in the pullback" : "Entry on a close " + beyond + str.tostring(trigPx, format.mintick))
 
+// the one set of levels to draw: the live setup if there is one, else the open trade's setup
+bool drawSetup = lead or tDir != 0
+int dDir = lead ? primary : tDir
+float dLevel = lead ? leadLevel : tLevel
+float dCorr = lead ? array.get(sCorr, pk) : tCorr
+float dCont = lead ? array.get(sExt, pk) : tCont
+int dBorn = lead ? array.get(sBorn, pk) : tBorn
+int dContBar = lead ? array.get(sExtBar, pk) : tContBar
+int dCorrBar = lead ? array.get(sCorrStart, pk) : tCorrBar
+bool dTouched = lead ? (leadPhase == 2 and array.get(sTouched, pk)) : tTouched
+// roughly how many chart bars before its confirmation a reference swing formed
+int backBars = int(math.round((setupN + 1) * 1.0 * setupSec / chartSec))
+
 if barstate.islast
     line.delete(lnLevel)
-    line.delete(lnB)
-    line.delete(lnC)
-    label.delete(lbTag)
-    line.delete(lnCorr)
     line.delete(lnCont)
+    line.delete(lnDead)
+    line.delete(lnStop)
+    line.delete(lnTarget)
+    line.delete(lnNextHi)
+    line.delete(lnNextLo)
+    label.delete(lbTag)
     label.delete(lbCorr)
     label.delete(lbCont)
-    if tDir != 0
-        if showTrade
-            lnB := line.new(tBar, tStop, bar_index, tStop, extend=extend.right, color=color.red, width=1)
-            lnC := line.new(tBar, tTarget, bar_index, tTarget, extend=extend.right, color=color.green, width=1)
-    else if lead
-        int x1 = array.get(sBorn, pk)
-        color leadCol = primary > 0 ? buyCol : sellCol
-        // tags sit on the outside of each line: above for the upper ones, below for the lowest
-        string outer = primary > 0 ? label.style_label_down : label.style_label_up
-        string inner = primary > 0 ? label.style_label_up : label.style_label_down
+    label.delete(lbNextHi)
+    label.delete(lbNextLo)
+    box.delete(bxCorr)
+    // drawings may not start too far back in history
+    int oldest = int(math.max(bar_index - 4000, 0))
+    if drawSetup
+        color dCol = dDir > 0 ? buyCol : sellCol
+        // tags sit on the outside of each level: above for a buy setup's upper lines, mirrored for a sell
+        string outer = dDir > 0 ? label.style_label_down : label.style_label_up
+        string inner = dDir > 0 ? label.style_label_up : label.style_label_down
         if showLevel
             // Indication: the swing level that was broken. Entries happen back through this line.
-            lnLevel := line.new(x1, leadLevel, bar_index, leadLevel, extend=extend.right, color=leadCol, width=2)
+            lnLevel := line.new(int(math.max(dBorn, oldest)), dLevel, bar_index, dLevel, extend=extend.right, color=dCol, width=2)
             if showTag
-                lbTag := label.new(bar_index + 3, leadLevel, "Indication (" + (primary > 0 ? "buy " : "sell ") + setupName + ")", style=outer, color=leadCol, textcolor=color.white, size=size.small)
+                lbTag := label.new(bar_index + 3, dLevel, "Indication (" + (dDir > 0 ? "buy " : "sell ") + setupName + ")" + (lead ? "" : " in trade"), style=outer, color=dCol, textcolor=color.white, size=size.small)
         if showICC
             // Continuation: the far end of the indication move. Price continuing means reaching it again.
-            float yCont = array.get(sExt, pk)
-            lnCont := line.new(array.get(sExtBar, pk), yCont, bar_index, yCont, extend=extend.right, color=leadCol, width=1, style=line.style_dashed)
+            lnCont := line.new(int(math.max(dContBar, oldest)), dCont, bar_index, dCont, extend=extend.right, color=dCol, width=1, style=line.style_dashed)
             if showTag
-                lbCont := label.new(bar_index + 12, yCont, "Continuation", style=outer, color=color.new(leadCol, 45), textcolor=color.white, size=size.small)
-            // Correction: how far the pullback has reached so far. It only exists once price pulls back.
-            float yCorr = array.get(sCorr, pk)
-            if leadPhase == 2 and not na(yCorr)
-                lnCorr := line.new(array.get(sCorrStart, pk), yCorr, bar_index, yCorr, extend=extend.right, color=leadCol, width=1, style=line.style_dotted)
+                lbCont := label.new(bar_index + 12, dCont, "Continuation", style=outer, color=color.new(dCol, 45), textcolor=color.white, size=size.small)
+            // Correction: the zone between the indication level and the deepest point of the pullback.
+            // Shown only once the pullback has actually come back to the indication level.
+            if dTouched and not na(dCorr)
+                bxCorr := box.new(int(math.max(dCorrBar, oldest)), math.max(dLevel, dCorr), bar_index, math.min(dLevel, dCorr), border_color=color.new(dCol, 100), extend=extend.right, bgcolor=color.new(dCol, 85))
                 if showTag
-                    lbCorr := label.new(bar_index + 12, yCorr, "Correction", style=inner, color=color.new(leadCol, 45), textcolor=color.white, size=size.small)
-        if showDead
+                    lbCorr := label.new(bar_index + 12, dCorr, "Correction", style=inner, color=color.new(dCol, 45), textcolor=color.white, size=size.small)
+        if showDead and lead
             float yCre = array.get(sCreator, pk)
-            lnC := line.new(x1, yCre, bar_index, yCre, extend=extend.right, color=color.gray, width=1, style=line.style_dotted)
+            lnDead := line.new(int(math.max(dBorn, oldest)), yCre, bar_index, yCre, extend=extend.right, color=color.gray, width=1, style=line.style_dotted)
+        if showTrade and tDir != 0
+            lnStop := line.new(int(math.max(tBar, oldest)), tStop, bar_index, tStop, extend=extend.right, color=color.red, width=1)
+            lnTarget := line.new(int(math.max(tBar, oldest)), tTarget, bar_index, tTarget, extend=extend.right, color=color.green, width=1)
+    else if showNext
+        // No setup and no trade: the swing levels whose break would start the next indication.
+        if not na(refHi) and not na(refHiBar)
+            lnNextHi := line.new(int(math.max(refHiBar - backBars, oldest)), refHi, bar_index, refHi, extend=extend.right, color=color.gray, width=1, style=line.style_dashed)
+            if showTag
+                lbNextHi := label.new(bar_index + 3, refHi, "Buy indication above (" + setupName + ")", style=label.style_label_down, color=color.new(color.gray, 30), textcolor=color.white, size=size.small)
+        if not na(refLo) and not na(refLoBar)
+            lnNextLo := line.new(int(math.max(refLoBar - backBars, oldest)), refLo, bar_index, refLo, extend=extend.right, color=color.gray, width=1, style=line.style_dashed)
+            if showTag
+                lbNextLo := label.new(bar_index + 3, refLo, "Sell indication below (" + setupName + ")", style=label.style_label_up, color=color.new(color.gray, 30), textcolor=color.white, size=size.small)
     if showStatus
         table.cell(statusBox, 0, 0, status, text_color=color.white, bgcolor=color.new(tDir != 0 ? color.gray : lead ? (primary > 0 ? buyCol : sellCol) : color.gray, 20), text_size=size.small, text_halign=text.align_left)
 

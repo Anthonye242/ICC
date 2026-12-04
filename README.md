@@ -107,42 +107,45 @@ price feed as your chart.
 
 1. The script is already saved in your TradingView account as **ICC - Indication,
    Correction, Continuation** (Indicators → My scripts). Add it to any chart (1H matches the agent). Its name on
-   the chart reads **ICC v6**; if it reads anything else, an older copy is on the chart.
-2. Create an alert → Condition: **ICC v6** → **Any alert() function call**. Messages carry
+   the chart reads **ICC v7**; if it reads anything else, an older copy is on the chart.
+2. Create an alert → Condition: **ICC v7** → **Any alert() function call**. Messages carry
    entry, stop, target and reward:risk. Repeat per symbol.
-3. The indicator stays quiet. It draws a solid triangle where it enters a trade (blue up
-   for a buy, orange down for a sell) and the three ICC levels of the one setup it is
-   watching, blue for a buy setup and orange for a sell setup:
-   - **Indication** (thick line): the swing level that was broken. Entries happen when a
-     candle closes back through it.
-   - **Correction** (dotted): how far the pullback has reached. It appears once price
-     pulls back, and the stop goes just beyond it.
-   - **Continuation** (dashed): the far end of the indication move, which price reaches
-     again if the move continues.
+3. The indicator stays quiet and never leaves old setups on the chart. Blue is the buy
+   side, orange the sell side, and a solid triangle marks each entry. What it draws
+   depends on the state it is in:
+   - **A setup is live:** its three ICC levels.
+     - **Indication** (thick line): the swing level that was broken. Entries happen when a
+       candle closes back through it.
+     - **Correction** (shaded zone): from the indication level to the deepest point of the
+       pullback. It appears only once price has actually pulled back to the indication level.
+     - **Continuation** (dashed line): the far end of the indication move, which price
+       reaches again if the move continues.
+   - **The indicator is in a trade:** the same three levels of the setup that trade came
+     from, tagged "in trade", so the chart does not go blank.
+   - **Nothing is live:** two thin grey lines, the swing high whose break would start a buy
+     indication and the swing low whose break would start a sell indication.
 
-   Nothing from past setups stays on the chart. Stop and target lines, the "setup dead"
-   line, a status box, history markers and shading are switches under its Display
-   settings, off by default. Its default inputs are the tuned settings in `profile.json`.
+   Stop and target lines, the "setup dead" line, a status box, history markers and shading
+   are switches under its Display settings, off by default. Its default inputs are the
+   tuned settings in `profile.json`.
 
-The indicator works on any chart timeframe. The chart is where entries are taken, and the
-setup is read one step above it:
+The indicator works on any chart timeframe. The chart is where entries are taken:
 
-| Chart you are looking at | Setup is read on |
+| Chart you are looking at | ICC levels come from |
 |---|---|
-| 15m or lower | 1H |
-| 30m to 1H | 4H |
-| 2H to 4H | Daily |
-| Daily | Weekly |
-| Weekly | Monthly |
-| Monthly | Quarterly |
+| 15m, 1H, 4H (anything up to 4H) | 4H swings |
+| Daily | Daily swings |
+| Weekly | Weekly swings |
+| Monthly | Monthly swings |
 
-The indication tag names the setup timeframe ("Indication (buy 4H)"), and alert messages say which
-pair fired. A different setup timeframe can be forced in the settings. An alert follows the
-timeframe of the chart it was created on, so create one per timeframe you want alerts from.
-The tuned settings were learned from 1H entries on 4H setups; on other timeframes the same
-settings are applied but have not been tested against your trades. Daily setups use swings
-of at most 3 bars a side and weekly or longer setups at most 2, so they can form in a
-reasonable time. The Python agent (scan, paper ledger, hourly job) still works on 4H / 1H only.
+So the 1H and 4H charts show the same 4H levels, and the daily and weekly charts each show
+their own. The indication tag names the timeframe ("Indication (buy 4H)"), and alert
+messages say which pair fired. A different setup timeframe can be forced in the settings.
+An alert follows the timeframe of the chart it was created on, so create one per timeframe
+you want alerts from. The tuned settings were learned from 1H entries on 4H setups; on
+other timeframes the same settings are applied but have not been tested against your
+trades. Daily setups use swings of at most 3 bars a side and weekly or longer at most 2.
+The Python agent (scan, paper ledger, hourly job) still works on 4H / 1H only.
 
 **From this repo.** `python -m icc scan --notify` sends new events to Telegram
 (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`) and/or Discord (`DISCORD_WEBHOOK_URL`), each
