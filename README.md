@@ -26,7 +26,7 @@ python -m icc backtest          # replay the rules over ~2 years of hourly candl
 python -m pytest                # the test suite
 ```
 
-Default watchlist: `XAUUSD XAGUSD EURUSD GBPUSD BTCUSD`. Pass other symbols after any
+Default watchlist: `XAUUSD XAGUSD GBPJPY EURUSD GBPUSD BTCUSD`. Pass other symbols after any
 command (`python -m icc scan USDJPY BTCUSD`); any six-letter forex pair works.
 
 ## Teach it your trades
