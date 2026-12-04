@@ -1,1 +1,176 @@
-# ICC
+# ICC trading agent
+
+An agent for the **ICC** strategy (Indication, Correction, Continuation) as taught
+by SCI / Trades By Sci, set up for a **Daily → 4H → 1H** stack on gold, silver,
+forex pairs and BTC.
+
+It does four things:
+
+1. **Knows the rules.** [docs/ICC_RULEBOOK.md](docs/ICC_RULEBOOK.md) is the strategy in
+   Sci's own words (from his videos) and the exact mechanical version the code uses.
+2. **Finds setups and alerts you** — in TradingView ([pine/ICC_Alerts.pine](pine/ICC_Alerts.pine))
+   or from the command line / on a schedule (`python -m icc scan`).
+3. **Learns from your trades.** Give it your TradingView Paper Trading history and it
+   tunes the rules to the trades you actually took, and tells you what your winners
+   and losers had in common.
+4. **Paper trades** the result so you can compare its trades with yours before any
+   real money is involved. There is no live-order code in this repo.
+
+## Quick start
+
+```bash
+pip install -r requirements.txt
+python -m icc scan              # where each market stands right now
+python -m icc scan --all        # ...including indications and corrections in the last 24h
+python -m icc backtest          # replay the rules over ~2 years of hourly candles
+python -m pytest                # the test suite
+```
+
+Default watchlist: `XAUUSD XAGUSD GBPJPY EURUSD GBPUSD BTCUSD`. Pass other symbols after any
+command (`python -m icc scan USDJPY BTCUSD`); any six-letter forex pair works.
+
+## Teach it your trades
+
+1. In TradingView open the **Trading Panel** on your **Paper Trading** account.
+2. Account menu → **Export data…** and export **Trade history** (every trade with its entry
+   and exit), plus **Order history** and **Activity log** (stops and targets). Put the files
+   in `data/tradingview/`.
+
+```bash
+python -m icc import-trades data/tradingview     # times are read as US Eastern; change with --tz
+python -m icc learn
+```
+
+`import-trades` works out which export each file is from its header. The trade history is
+the list of trades. The order history and activity log only hold the most recent 50–100
+rows, so they add the stop, target and order type to recent trades; the activity log tells
+the stop a trade started with apart from where it was later moved. Futures symbols are
+mapped to their market (`MGC1!` → gold, `MNQM2026` → Nasdaq).
+
+`learn` then:
+
+- replays 108 versions of the rules and keeps the one whose signals best coincide
+  with your entries (same market, same direction, within 12 hours);
+- replays the engine up to the moment of each of your entries and records what it
+  saw: which ICC phase the 4H setup was in, whether Daily / 4H / 1H agreed, where
+  your stop and target sat relative to the correction low and the indication high;
+- writes the tuned settings to `profile.json` (used by every command from then on)
+  and a plain-language write-up to `reports/learn_report.md`.
+
+With fewer than 10 timed trades it reports but changes nothing. Hourly candle history
+goes back about two years.
+
+Your exports, `data/my_trades.csv` and `reports/` are git-ignored: this repository is
+public and they are your account history. Only `profile.json` (settings) is committed.
+
+## How this connects to TradingView
+
+Through TradingView's MCP connection, which on the current plan allows **10 requests a
+day**, so it is used sparingly. What it can do:
+
+- compile-check a Pine script and save it to the account (how `pine/ICC_Alerts.pine` got
+  there);
+- run a saved script on a symbol and return its latest values;
+- fetch candles from the exact feed you chart (e.g. `FXPRO:XAUUSD`);
+- create plain price alerts.
+
+What it cannot do: read the Paper Trading account, place orders, or create alerts on an
+indicator. So the two manual steps remain:
+
+- **The indicator alert** is created by you in TradingView (see Alerts below). After that
+  TradingView raises it on its own servers and you place the trade.
+- **Your history** reaches the agent as CSV exports. Re-export whenever you want it to
+  relearn.
+
+The agent's own paper test (`python -m icc paper`) is a separate ledger kept in this repo,
+not your TradingView paper account. Trading automatically would need a broker that offers
+an API (a demo account works); that is not built.
+
+## Testing with your computer off
+
+Nothing has to stay running for the paper test. The ledger only stores its start date;
+each time it is opened, the engine replays every hourly candle since then, so trades the
+agent would have taken while everything was off are all there.
+
+Two things do run on other people's servers:
+
+- **Alerts:** once created, a TradingView alert runs on TradingView's servers.
+- **An hourly record:** [.github/workflows/icc-scan.yml](.github/workflows/icc-scan.yml) runs
+  the scan and the ledger every hour on GitHub and shows them on each run's Summary page.
+  It needs this code on the `main` branch and the repository variable
+  `ICC_ALERTS_ENABLED = true`. Add Telegram or Discord secrets to get entries on your phone.
+
+## Alerts
+
+**In TradingView (recommended).** It runs on TradingView's servers against the same
+price feed as your chart.
+
+1. The script is already saved in your TradingView account as **ICC - Indication,
+   Correction, Continuation** (Indicators → My scripts). Add it to a **1H** chart. It counts
+   as one of the 5 indicators your plan allows per chart.
+2. Create an alert → Condition: **ICC** → **Any alert() function call**. Messages carry
+   entry, stop, target and reward:risk. Repeat per symbol.
+3. The indicator's default inputs are the tuned settings in `profile.json`. It draws only
+   the current setup (or open trade) and the BUY / SELL signals; history markers and
+   shading can be switched on under its Display settings.
+
+**From this repo.** `python -m icc scan --notify` sends new events to Telegram
+(`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`) and/or Discord (`DISCORD_WEBHOOK_URL`), each
+only once. [.github/workflows/icc-scan.yml](.github/workflows/icc-scan.yml) runs it hourly
+on GitHub once you switch it on (instructions at the top of that file).
+
+## Paper trading
+
+```bash
+python -m icc paper --equity 10000 --risk 1   # opens the ledger now; rerun any time to update
+python -m icc paper --reset --since 2026-11-01
+```
+
+The ledger lists every trade the agent has taken since the start date with its result
+in R and in money at a fixed risk per trade. Because the engine never uses a candle
+before it closes, rerunning it later gives the same trades it would have alerted live.
+
+## What the numbers say so far
+
+Feb 2024 – Nov 2026, in R before spread and commission (`python -m icc backtest`):
+
+| Settings | Trades | Winners | Per trade | Worst losing run |
+|---|---|---|---|---|
+| Rulebook defaults (target = indication extreme), 5 markets | 281 | 40% | +0.01R | 9 |
+| Current `profile.json` (target 5.4R, larger swings), 6 markets | 657 | 16% | +0.04R | 30 |
+
+Neither is a proven edge. The defaults are break-even, and so, within noise, is the tuned
+profile: it wins one trade in six, is positive on gold and silver, negative on GBPJPY and
+EURUSD, and its result rests on a small number of large winners.
+
+The profile is also not a copy of your trading. It was fitted to the 86 trades you held 12
+hours or longer (Oct 2025 – Nov 2026): the best settings fire within 12 hours of 24 of
+them (28%), and about one in eleven of its signals is a trade you took. Refit with
+`python -m icc learn --min-hold 12` after a fresh export.
+
+## Good to know
+
+- **Gold and silver candles are futures (GC, SI) from Yahoo Finance**, used as a free
+  stand-in for spot XAUUSD / XAGUSD. Structure and timing match; absolute prices sit
+  above spot. Use the TradingView indicator for exact levels on your broker's feed,
+  or pass your own candles.
+- 4H and daily candles are built from hourly ones, anchored like TradingView: 17:00
+  New York for forex and metals, 00:00 UTC for crypto.
+- The Pine script mirrors `icc/engine.py`. It compiles in TradingView with no errors or
+  warnings and was test-run on `FXPRO:XAUUSD` 1H; it has not been compared bar-for-bar
+  with the Python engine, which runs on different candles.
+- Results are in R (1R = the amount risked on a trade). Position sizing and broker
+  execution are deliberately not included yet.
+
+## Layout
+
+```
+docs/ICC_RULEBOOK.md   the strategy and its mechanical translation
+icc/engine.py          the ICC state machine (indication → correction → continuation)
+icc/data.py            candles (Yahoo Finance or CSV), timeframe building
+icc/trades.py          TradingView Paper Trading exports → trades
+icc/learn.py           tuning the rules to your trades
+icc/cli.py             scan, backtest, paper, import-trades, learn
+pine/ICC_Alerts.pine   TradingView indicator with alerts
+tests/                 synthetic-data tests, including a no-lookahead check
+```

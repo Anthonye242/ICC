@@ -1,0 +1,22 @@
+{
+  "permissions": {
+    "deny": [
+      "mcp__tradingview__ui_evaluate",
+      "mcp__tradingview__ui_mouse_click",
+      "mcp__tradingview__ui_keyboard",
+      "mcp__tradingview__ui_type_text",
+      "mcp__tradingview__ui_click",
+      "mcp__tradingview__ui_hover",
+      "mcp__tradingview__tv_update"
+    ],
+    "ask": [
+      "mcp__tradingview__tv_launch",
+      "mcp__tradingview__alert_create",
+      "mcp__tradingview__alert_delete",
+      "mcp__tradingview__pine_set_source",
+      "mcp__tradingview__pine_save",
+      "mcp__tradingview__draw_clear",
+      "mcp__tradingview__tab_close"
+    ]
+  }
+}

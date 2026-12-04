@@ -1,0 +1,54 @@
+# Runs the agent every hour on GitHub's servers, with nobody's computer on:
+# scans the watchlist, updates the paper ledger, and (if a channel is set up)
+# sends new entries and exits to Telegram / Discord.
+#
+# It only runs from the default branch. To switch it on:
+#   Settings -> Secrets and variables -> Actions -> Variables: ICC_ALERTS_ENABLED = true
+# For phone notifications, also add secrets (optional):
+#   TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID, and/or DISCORD_WEBHOOK_URL
+#
+# Each run's scan and ledger are shown on the run's Summary page (Actions tab).
+name: ICC hourly test
+
+on:
+  schedule:
+    - cron: "4 * * * *" # a few minutes after each hourly candle closes
+  workflow_dispatch:
+
+jobs:
+  scan:
+    if: vars.ICC_ALERTS_ENABLED == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    env:
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Scan the markets and update the paper ledger
+        run: |
+          {
+            echo "## Where each market stands"
+            echo '```'
+            python -m icc scan --hours 24
+            echo '```'
+            echo "## Paper ledger"
+            echo '```'
+            python -m icc paper --offline
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Remember which alerts were already sent
+        if: env.TELEGRAM_BOT_TOKEN != '' || env.DISCORD_WEBHOOK_URL != ''
+        uses: actions/cache@v4
+        with:
+          path: data/alert_state.json
+          key: icc-alert-state-${{ github.run_id }}
+          restore-keys: icc-alert-state-
+      - name: Send new entries and exits
+        if: env.TELEGRAM_BOT_TOKEN != '' || env.DISCORD_WEBHOOK_URL != ''
+        run: python -m icc scan --offline --notify --hours 6

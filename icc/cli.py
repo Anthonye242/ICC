@@ -1,0 +1,168 @@
+"""Command line: python -m icc <command>."""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+import pandas as pd
+
+from . import engine, notify, report, trades as trades_mod
+from .config import DEFAULT_WATCHLIST, Config, resolve
+from .data import get_candles
+
+PAPER_FILE = Path("data/paper.json")
+ALERT_TYPES = ("entry", "indication", "correction", "invalid", "exit")
+
+
+def _run_all(symbols: list[str], cfg: Config, refresh: bool) -> list[engine.Result]:
+    out = []
+    for name in symbols:
+        inst = resolve(name)
+        try:
+            out.append(engine.run(get_candles(inst, cfg.entry_tf, refresh=refresh), inst, cfg))
+        except Exception as e:  # one bad feed should not stop the rest of the watchlist
+            print(f"{name}: could not load candles ({e})", file=sys.stderr)
+    return out
+
+
+def cmd_scan(a) -> int:
+    cfg = Config.load()
+    results = _run_all(a.symbols or DEFAULT_WATCHLIST, cfg, not a.offline)
+    cutoff = pd.Timestamp.now(tz="UTC") - pd.Timedelta(hours=a.hours)
+    wanted = ALERT_TYPES if a.all else ("entry", "exit")
+    recent = sorted(
+        (e for r in results for e in r.events if e["time"] >= cutoff and e["type"] in wanted),
+        key=lambda e: e["time"],
+    )
+    print("\n\n".join(report.describe_state(r.state) for r in results))
+    print(f"\n--- events in the last {a.hours:g} hours ---")
+    print("\n".join(report.describe_event(e) for e in recent) or "none")
+    if a.notify:
+        if not notify.channels():
+            print("\n--notify given but no channel is configured (see README: Alerts).", file=sys.stderr)
+            return 1
+        fresh = notify.unseen(recent)
+        for e in fresh:
+            notify.send(report.describe_event(e))
+        print(f"\nsent {len(fresh)} new alert(s) to {', '.join(notify.channels())}")
+    return 0
+
+
+def cmd_backtest(a) -> int:
+    cfg = Config.load()
+    results = _run_all(a.symbols or DEFAULT_WATCHLIST, cfg, not a.offline)
+    since = pd.Timestamp(a.since, tz="UTC") if a.since else None
+    everything = []
+    for r in results:
+        tr = [t for t in r.trades if since is None or t["time"] >= since]
+        everything += tr
+        print(report.stats_line(r.symbol, report.stats(tr)))
+    everything.sort(key=lambda t: t["time"])
+    print(report.stats_line("ALL", report.stats(everything)))
+    if everything:
+        print(f"period: {everything[0]['time']:%d %b %Y} to {everything[-1]['time']:%d %b %Y}; "
+              "results in R (1R = the amount risked per trade), before spread and commission")
+    if a.csv:
+        pd.DataFrame(everything).to_csv(a.csv, index=False)
+        print(f"wrote {a.csv}")
+    return 0
+
+
+def cmd_paper(a) -> int:
+    cfg = Config.load()
+    if a.reset or not PAPER_FILE.exists():
+        PAPER_FILE.parent.mkdir(parents=True, exist_ok=True)
+        start = pd.Timestamp(a.since, tz="UTC") if a.since else pd.Timestamp.now(tz="UTC")
+        PAPER_FILE.write_text(json.dumps({"started": start.isoformat(), "equity": a.equity, "risk_pct": a.risk}))
+        print(f"Paper account opened at {start:%d %b %Y %H:%M} UTC with {a.equity:,.0f}, risking {a.risk}% per trade.\n")
+    book = json.loads(PAPER_FILE.read_text())
+    start = pd.Timestamp(book["started"])
+    results = _run_all(a.symbols or DEFAULT_WATCHLIST, cfg, not a.offline)
+    mine = sorted((t for r in results for t in r.trades if t["time"] >= start), key=lambda t: t["time"])
+    risk_cash = book["equity"] * book["risk_pct"] / 100
+    for t in mine:
+        r = t["r"] if t["status"] == "closed" else t.get("r_open", 0.0)
+        tag = t["exit_reason"] if t["status"] == "closed" else "OPEN"
+        print(f"{t['time']:%d %b %H:%M}  {t['symbol']:<7} {t['direction']:<4} entry {report.px(t['entry'])}  "
+              f"stop {report.px(t['stop'])}  target {report.px(t['target'])}  {tag:<6} {r:+.2f}R  {r * risk_cash:+,.0f}")
+    s = report.stats(mine)
+    print(report.stats_line("PAPER", s) if mine else f"No paper trades yet since {start:%d %b %Y %H:%M} UTC.")
+    if s["trades"]:
+        print(f"closed P&L {s['total_r'] * risk_cash:+,.0f} on {book['equity']:,.0f} "
+              f"(fixed {book['risk_pct']}% risk per trade, before spread and commission)")
+    return 0
+
+
+def cmd_import(a) -> int:
+    df = trades_mod.import_files(a.files, a.tz)
+    Path(a.out).parent.mkdir(parents=True, exist_ok=True)
+    df.to_csv(a.out, index=False)
+    print(trades_mod.summarize(df))
+    print(f"\nsaved {len(df)} trades to {a.out}; next: python -m icc learn")
+    return 0
+
+
+def cmd_learn(a) -> int:
+    from . import learn as learn_mod
+
+    out = learn_mod.learn(trades_mod.load_trades(a.trades), tol_hours=a.tolerance, refresh=not a.offline,
+                          force=a.force, min_hold_hours=a.min_hold)
+    best = out["table"].iloc[0]
+    print(f"{out['trades']} trades analysed; best rule settings reproduce {int(best.your_trades_matched)} of them "
+          f"({best.recall:.0%}), with {best.precision:.0%} of their signals being trades you took.")
+    for n in out["notes"]:
+        print(" -", n)
+    print("\nprofile.json updated; scan, backtest and paper now use it." if out["applied"]
+          else f"\nToo few trades (< {learn_mod.MIN_TRADES}) to change settings; rerun with --force to apply anyway.")
+    print("full write-up: reports/learn_report.md")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="icc", description="ICC (Indication, Correction, Continuation) trading agent")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    def common(sp):
+        sp.add_argument("symbols", nargs="*", help=f"default: {' '.join(DEFAULT_WATCHLIST)}")
+        sp.add_argument("--offline", action="store_true", help="use cached candles, do not download")
+
+    s = sub.add_parser("scan", help="where every market stands right now, and fresh entries")
+    common(s)
+    s.add_argument("--hours", type=float, default=24, help="how far back to list events")
+    s.add_argument("--all", action="store_true", help="also list indications, corrections and dead setups")
+    s.add_argument("--notify", action="store_true", help="send new events to Telegram / Discord")
+    s.set_defaults(fn=cmd_scan)
+
+    s = sub.add_parser("backtest", help="replay the rules over history")
+    common(s)
+    s.add_argument("--since", help="YYYY-MM-DD")
+    s.add_argument("--csv", help="write every trade to this file")
+    s.set_defaults(fn=cmd_backtest)
+
+    s = sub.add_parser("paper", help="forward-test ledger: trades the agent has taken since the start date")
+    common(s)
+    s.add_argument("--since", help="start date for a new ledger (default: now)")
+    s.add_argument("--equity", type=float, default=10_000)
+    s.add_argument("--risk", type=float, default=1.0, help="percent of equity risked per trade")
+    s.add_argument("--reset", action="store_true", help="start a new ledger")
+    s.set_defaults(fn=cmd_paper)
+
+    s = sub.add_parser("import-trades", help="read TradingView Paper Trading exports (order history, balance history, activity log)")
+    s.add_argument("files", nargs="+", help="the exported CSVs, or a folder holding them")
+    s.add_argument("--tz", default="America/New_York", help="timezone the export's times are in")
+    s.add_argument("--out", default="data/my_trades.csv")
+    s.set_defaults(fn=cmd_import)
+
+    s = sub.add_parser("learn", help="tune the rules to the trades you actually took")
+    s.add_argument("--trades", default="data/my_trades.csv")
+    s.add_argument("--tolerance", type=float, default=12.0, help="hours between your entry and a signal to count as a match")
+    s.add_argument("--offline", action="store_true")
+    s.add_argument("--min-hold", type=float, default=0.0, metavar="HOURS",
+                   help="learn only from trades held at least this many hours (e.g. 12 for swing trades)")
+    s.add_argument("--force", action="store_true", help="apply settings even with very few trades")
+    s.set_defaults(fn=cmd_learn)
+
+    a = p.parse_args(argv)
+    return a.fn(a)

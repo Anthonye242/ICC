@@ -1,0 +1,9 @@
+__pycache__/
+.pytest_cache/
+*.pyc
+data/cache/
+data/alert_state.json
+# your account history: keep it out of a public repository
+data/tradingview/
+data/my_trades.csv
+reports/
