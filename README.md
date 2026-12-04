@@ -107,14 +107,21 @@ price feed as your chart.
 
 1. The script is already saved in your TradingView account as **ICC - Indication,
    Correction, Continuation** (Indicators → My scripts). Add it to any chart (1H matches the agent). Its name on
-   the chart reads **ICC v5**; if it reads anything else, an older copy is on the chart.
-2. Create an alert → Condition: **ICC v5** → **Any alert() function call**. Messages carry
+   the chart reads **ICC v6**; if it reads anything else, an older copy is on the chart.
+2. Create an alert → Condition: **ICC v6** → **Any alert() function call**. Messages carry
    entry, stop, target and reward:risk. Repeat per symbol.
-3. The indicator is deliberately quiet. By default it draws only a solid triangle where it
-   enters a trade (blue up for a buy, orange down for a sell) and one line, tagged "ICC buy"
-   or "ICC sell", at the entry level of the setup it is watching: dashed while no trade is
-   possible yet, solid once the setup is pulling back. Stop and target lines, the "setup
-   dead" line, a status box, history markers and shading are all switches under its Display
+3. The indicator stays quiet. It draws a solid triangle where it enters a trade (blue up
+   for a buy, orange down for a sell) and the three ICC levels of the one setup it is
+   watching, blue for a buy setup and orange for a sell setup:
+   - **Indication** (thick line): the swing level that was broken. Entries happen when a
+     candle closes back through it.
+   - **Correction** (dotted): how far the pullback has reached. It appears once price
+     pulls back, and the stop goes just beyond it.
+   - **Continuation** (dashed): the far end of the indication move, which price reaches
+     again if the move continues.
+
+   Nothing from past setups stays on the chart. Stop and target lines, the "setup dead"
+   line, a status box, history markers and shading are switches under its Display
    settings, off by default. Its default inputs are the tuned settings in `profile.json`.
 
 The indicator works on any chart timeframe. The chart is where entries are taken, and the
@@ -129,7 +136,7 @@ setup is read one step above it:
 | Weekly | Monthly |
 | Monthly | Quarterly |
 
-The tag on the line names the setup timeframe ("ICC buy 4H"), and alert messages say which
+The indication tag names the setup timeframe ("Indication (buy 4H)"), and alert messages say which
 pair fired. A different setup timeframe can be forced in the settings. An alert follows the
 timeframe of the chart it was created on, so create one per timeframe you want alerts from.
 The tuned settings were learned from 1H entries on 4H setups; on other timeframes the same
