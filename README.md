@@ -106,9 +106,9 @@ Two things do run on other people's servers:
 price feed as your chart.
 
 1. The script is already saved in your TradingView account as **ICC - Indication,
-   Correction, Continuation** (Indicators → My scripts). Add it to a **1H** chart. Its name on
-   the chart reads **ICC v4**; if it reads anything else, an older copy is on the chart.
-2. Create an alert → Condition: **ICC v4** → **Any alert() function call**. Messages carry
+   Correction, Continuation** (Indicators → My scripts). Add it to any chart (1H matches the agent). Its name on
+   the chart reads **ICC v5**; if it reads anything else, an older copy is on the chart.
+2. Create an alert → Condition: **ICC v5** → **Any alert() function call**. Messages carry
    entry, stop, target and reward:risk. Repeat per symbol.
 3. The indicator is deliberately quiet. By default it draws only a solid triangle where it
    enters a trade (blue up for a buy, orange down for a sell) and one line, tagged "ICC buy"
@@ -116,6 +116,26 @@ price feed as your chart.
    possible yet, solid once the setup is pulling back. Stop and target lines, the "setup
    dead" line, a status box, history markers and shading are all switches under its Display
    settings, off by default. Its default inputs are the tuned settings in `profile.json`.
+
+The indicator works on any chart timeframe. The chart is where entries are taken, and the
+setup is read one step above it:
+
+| Chart you are looking at | Setup is read on |
+|---|---|
+| 15m or lower | 1H |
+| 30m to 1H | 4H |
+| 2H to 4H | Daily |
+| Daily | Weekly |
+| Weekly | Monthly |
+| Monthly | Quarterly |
+
+The tag on the line names the setup timeframe ("ICC buy 4H"), and alert messages say which
+pair fired. A different setup timeframe can be forced in the settings. An alert follows the
+timeframe of the chart it was created on, so create one per timeframe you want alerts from.
+The tuned settings were learned from 1H entries on 4H setups; on other timeframes the same
+settings are applied but have not been tested against your trades. Daily setups use swings
+of at most 3 bars a side and weekly or longer setups at most 2, so they can form in a
+reasonable time. The Python agent (scan, paper ledger, hourly job) still works on 4H / 1H only.
 
 **From this repo.** `python -m icc scan --notify` sends new events to Telegram
 (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`) and/or Discord (`DISCORD_WEBHOOK_URL`), each

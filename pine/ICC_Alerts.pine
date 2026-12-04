@@ -2,8 +2,10 @@
 // ICC - Indication, Correction, Continuation
 //
 // TradingView port of the rules in docs/ICC_RULEBOOK.md (same logic as icc/engine.py).
-// Put it on a 1H chart with the setup timeframe left at 4H. It works on closed bars only.
-// Input defaults are the settings in profile.json (learned from trades held 12 hours or more).
+// Works on any chart timeframe: the chart is where entries are taken, and the setup is read one
+// step above it (15m -> 1H, 1H -> 4H, 4H -> Daily, Daily -> Weekly, Weekly -> Monthly, Monthly ->
+// Quarterly) unless a setup timeframe is chosen by hand. It works on closed bars only.
+// Input defaults are the settings in profile.json (learned from 1H entries on 4H setups).
 //
 //   Indication   : price breaks the latest setup-timeframe swing high / low. No trade here.
 //   Correction   : price pulls back. The setup dies if price goes through the "creator"
@@ -14,11 +16,11 @@
 //
 // Alerts: create an alert on this indicator and choose "Any alert() function call" to get
 // messages with prices, or pick one of the named conditions.
-indicator("ICC - Indication, Correction, Continuation", shorttitle="ICC v4", overlay=true)
+indicator("ICC - Indication, Correction, Continuation", shorttitle="ICC v5", overlay=true)
 
 // ---------------------------------------------------------------- inputs
-setupTf     = input.timeframe("240", "Setup timeframe (where the ICC is read)", display=display.none)
-setupN      = input.int(5, "Setup swing size (bars each side)", minval=1, display=display.none)
+setupTfIn   = input.timeframe("", "Setup timeframe (Chart = automatic, one step above the chart)", display=display.none)
+setupNIn    = input.int(5, "Setup swing size (bars each side; fewer are used on daily and weekly setups)", minval=1, display=display.none)
 entryN      = input.int(3, "Entry swing size (chart bars each side)", minval=1, display=display.none)
 breakMode   = input.string("wick", "Indication breakout by", options=["wick", "close"], display=display.none)
 minRetrace  = input.float(0.4, "Correction: min pullback, fraction of the leg", minval=0, step=0.05, display=display.none)
@@ -38,6 +40,21 @@ showTrade   = input.bool(false, "Show stop and target while in a trade", group="
 showStatus  = input.bool(false, "Status box", group="Display")
 showMarkers = input.bool(false, "Mark every indication (I) and dead setup (x)", group="Display")
 showShade   = input.bool(false, "Shade bars while a setup is correcting", group="Display")
+
+// ---------------------------------------------------------------- which timeframe holds the setup
+// Automatic: one step above the chart, the way the Daily / 4H / 1H stack is read.
+int chartSec = timeframe.in_seconds()
+string autoTf = chartSec <= 900 ? "60" : chartSec <= 3600 ? "240" : chartSec <= 14400 ? "D" : chartSec <= 86400 ? "W" : chartSec <= 604800 ? "M" : chartSec <= 2700000 ? "3M" : "12M"
+string setupTf = setupTfIn == "" ? autoTf : setupTfIn
+int setupSec = timeframe.in_seconds(setupTf)
+// A swing needs this many bars on each side. Five weekly bars each side would take months to
+// confirm, so daily setups use at most 3 and weekly or monthly setups at most 2.
+int setupN = setupSec >= 604800 ? math.min(setupNIn, 2) : setupSec >= 86400 ? math.min(setupNIn, 3) : setupNIn
+
+tfName(simple int sec) =>
+    sec >= 5000000 ? str.tostring(math.round(sec / 2628003.0)) + "M" : sec >= 2592000 ? "M" : sec >= 604800 ? "W" : sec >= 86400 ? "D" : sec >= 3600 ? str.tostring(math.round(sec / 3600.0)) + "H" : str.tostring(math.round(sec / 60.0)) + "m"
+string setupName = tfName(setupSec)
+string chartName = tfName(chartSec)
 
 // ---------------------------------------------------------------- setup-timeframe data
 // Every value comes from the last CLOSED setup-timeframe bar, so nothing repaints.
@@ -274,13 +291,13 @@ bool haveSw = not na(corrSw) and corrSwBar > array.get(sExtBar, pk)
 float trigPx = trigMode != "reclaim" and haveSw ? (primary > 0 ? math.max(leadLevel, corrSw) : math.min(leadLevel, corrSw)) : leadLevel
 string side = primary > 0 ? "BUY" : "SELL"
 string beyond = primary > 0 ? "above " : "below "
-string status = "ICC: no setup"
+string status = "ICC: no " + setupName + " setup"
 if tDir != 0
     status := "ICC: IN " + (tDir > 0 ? "BUY" : "SELL") + " from " + str.tostring(tEntry, format.mintick) + "\nstop " + str.tostring(tStop, format.mintick) + "   target " + str.tostring(tTarget, format.mintick)
 else if leadPhase == 1
-    status := "ICC " + side + " setup: indication\nNo trade yet. Wait for the pullback."
+    status := "ICC " + side + " setup (" + setupName + "): indication\nNo trade yet. Wait for the pullback."
 else if leadPhase == 2
-    status := "ICC " + side + " setup: correction\n" + (trigMode == "structure" and not haveSw ? "Waiting for a swing to form in the pullback" : "Entry on a close " + beyond + str.tostring(trigPx, format.mintick))
+    status := "ICC " + side + " setup (" + setupName + "): correction\n" + (trigMode == "structure" and not haveSw ? "Waiting for a swing to form in the pullback" : "Entry on a close " + beyond + str.tostring(trigPx, format.mintick))
 
 if barstate.islast
     line.delete(lnLevel)
@@ -297,7 +314,7 @@ if barstate.islast
             // dashed while a trade is not possible yet (indication), solid once the setup is correcting
             lnLevel := line.new(x1, leadLevel, bar_index, leadLevel, extend=extend.right, color=primary > 0 ? buyCol : sellCol, width=2, style=leadPhase == 2 ? line.style_solid : line.style_dashed)
             if showTag
-                lbTag := label.new(bar_index + 3, leadLevel, primary > 0 ? "ICC buy" : "ICC sell", style=primary > 0 ? label.style_label_down : label.style_label_up, color=primary > 0 ? buyCol : sellCol, textcolor=color.white, size=size.small)
+                lbTag := label.new(bar_index + 3, leadLevel, (primary > 0 ? "ICC buy " : "ICC sell ") + setupName, style=primary > 0 ? label.style_label_down : label.style_label_up, color=primary > 0 ? buyCol : sellCol, textcolor=color.white, size=size.small)
         if showDead
             float yCre = array.get(sCreator, pk)
             lnC := line.new(x1, yCre, bar_index, yCre, extend=extend.right, color=color.gray, width=1, style=line.style_dotted)
@@ -320,9 +337,9 @@ alertcondition(evInvalid, "ICC setup dead", "ICC setup on {{ticker}} is dead - p
 alertcondition(evExitStop or evExitTarget, "ICC trade closed", "ICC trade on {{ticker}} closed")
 
 if evBuy or evSell
-    alert((evBuy ? "ICC BUY " : "ICC SELL ") + syminfo.ticker + "  entry " + str.tostring(close, format.mintick) + "  stop " + str.tostring(sigStop, format.mintick) + "  target " + str.tostring(sigTarget, format.mintick) + "  RR " + str.tostring(sigRR, "#.#"), alert.freq_once_per_bar_close)
+    alert((evBuy ? "ICC BUY " : "ICC SELL ") + syminfo.ticker + " (" + setupName + " setup, " + chartName + " entry)  entry " + str.tostring(close, format.mintick) + "  stop " + str.tostring(sigStop, format.mintick) + "  target " + str.tostring(sigTarget, format.mintick) + "  RR " + str.tostring(sigRR, "#.#"), alert.freq_once_per_bar_close)
 if evIndUp or evIndDn
-    alert("ICC indication " + syminfo.ticker + (evIndUp ? " up" : " down") + ": do not chase, wait for the correction", alert.freq_once_per_bar_close)
+    alert("ICC indication " + syminfo.ticker + " " + setupName + (evIndUp ? " up" : " down") + ": do not chase, wait for the correction", alert.freq_once_per_bar_close)
 if evCorrection
     alert("ICC correction started " + syminfo.ticker, alert.freq_once_per_bar_close)
 if evInvalid
