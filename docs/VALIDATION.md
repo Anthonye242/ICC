@@ -1,0 +1,72 @@
+# Does the ICC rule set hold up? (December 2026)
+
+Three questions, tested on the same Yahoo 1H candles the backtest uses (Feb 2024 to Dec 2026;
+gold and silver from Jul 2024, BTC from Dec 2024), on XAUUSD, XAGUSD, GBPJPY, EURUSD,
+GBPUSD and BTCUSD. Results are in R (1R = the amount risked on a trade). Reproduce with
+`python -m icc validate`; the Kronos experiment is in `experiments/kronos_filter.py`.
+
+## 1. Costs and luck: the current settings are break-even at best
+
+| Current settings (`profile.json`) | Trades | Win rate | Average | Likely range of the average* |
+|---|---|---|---|---|
+| Before costs | 659 | 16% | +0.05R | -0.13 to +0.23R |
+| After a typical spread | 659 | 16% | -0.01R | -0.18 to +0.18R |
+
+\* 95% bootstrap range: the trades resampled 10,000 times.
+
+- A typical spread costs about 0.04R per trade (stops on 1H entries are tight). That is the
+  whole of the backtest's profit.
+- The chance that the true average is above zero after spread is about 47%: a coin flip.
+- By market, after spread: XAUUSD +0.32R (100 trades), XAGUSD +0.19R, BTCUSD +0.10R,
+  GBPUSD +0.04R, EURUSD -0.22R, **GBPJPY -0.36R** (127 trades; above zero in only 2% of
+  resamples). Gold is the only market whose range is mostly positive, and gold rose for most
+  of the period.
+- Spread assumptions (`icc/validate.py`, `SPREAD`): gold 0.30, silver 0.03, GBPJPY 2.5 pips,
+  EURUSD 0.8 pips, GBPUSD 1.2 pips, BTC 30. No commission, slippage or swap.
+
+## 2. Walk-forward: re-tuning on the past does not reliably help
+
+384 setting combinations (swing sizes, wick/close break, trigger type, minimum pullback,
+target, minimum reward:risk) were each run over all of history. In every training window the
+combination with the best average R after spread was picked, then scored on the next window,
+which it had not seen.
+
+| Train / unseen window | Re-tuned each time (unseen) | Current settings, same windows |
+|---|---|---|
+| 180 days / 60 days | -0.05R over 504 trades | -0.02R over 590 |
+| 120 days / 30 days | +0.08R over 527 | -0.02R over 622 |
+| 365 days / 90 days | +0.26R over 302 | +0.04R over 499 |
+
+- The answer depends on how history is cut: from losing to clearly winning. That is the sign
+  of noise, not of a setting that works.
+- The best combination in hindsight (setup swing 3, entry swing 2, wick break, **structure**
+  trigger, 0.4 pullback, 5.4R target) averaged +0.26R after spread, but it is the best of 384
+  tries, so most of that is selection luck. It was negative on GBPJPY too.
+- One pattern is consistent: the **structure** trigger (close back through the indication level
+  and through the correction's last swing) did better than "reclaim" or "either" in 4 of 6
+  half-years, and small swings and the 5.4R target did better than larger swings or targeting
+  the indication extreme. Worth forward-testing, not worth switching to on this evidence.
+
+## 3. News filter: skipping entries near big releases would have hurt
+
+Events: every FOMC decision (federalreserve.gov), and from TradingView's economic calendar
+the high-importance US jobs (NFP, unemployment, JOLTS) and inflation (CPI, PPI, core PCE)
+releases and the BoE, ECB and BoJ rate decisions, Feb 2024 to Dec 2026
+(`data/events_high_impact.csv`, 260 release times). Gold, silver and BTC count US events;
+EURUSD adds the ECB, GBPUSD the BoE, GBPJPY the BoE, BoJ and US.
+
+| Entry within ... of a release | Current settings: near news | The rest | Across all 384 combinations, skipping them helps in |
+|---|---|---|---|
+| 1 hour | +0.41R (22 trades) | -0.02R | 34% |
+| 2 hours | +0.60R (39 trades) | -0.04R | 28% |
+| 6 hours | +0.18R (109 trades) | -0.04R | 30% |
+| 12 hours | +0.12R (170 trades) | -0.05R | 20% |
+
+- Entries near news did better, not worse: the extra movement carries trades to wide targets.
+  The samples are small (the 2-hour range is -0.22 to +1.58R), so this is not a reason to
+  seek news out either.
+- The backtest fills at the candle close with a normal spread. Real spreads widen and stops
+  slip around releases, which this cannot see. So the honest summary is: no evidence that a
+  news filter improves ICC here; avoiding the release minute itself is still sensible practice.
+- Not used: "trades open during news did much better". That comparison is biased, because
+  losing trades are stopped out quickly and so are less often open when news comes out.

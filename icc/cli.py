@@ -95,6 +95,55 @@ def cmd_paper(a) -> int:
     return 0
 
 
+def cmd_validate(a) -> int:
+    from . import news, validate
+
+    cfg = Config.load()
+    names = a.symbols or DEFAULT_WATCHLIST
+    candles = {}
+    for name in names:
+        try:
+            candles[name] = get_candles(resolve(name), cfg.entry_tf, refresh=not a.offline)
+        except Exception as e:
+            print(f"{name}: could not load candles ({e})", file=sys.stderr)
+    cs, trades = validate.grid_trades(candles, cfg)
+    pid = cs.index(validate.profile_combo(cfg))
+    prof = trades[trades["combo"] == pid].sort_values("time")
+
+    def line(label, r):
+        s, b = validate.summarize(r), validate.bootstrap(r)
+        return (f"{label:<34} {s['trades']:>4} trades  win {s['win_rate']:.0%}  avg {s['avg_r']:+.2f}R  "
+                f"likely range {b['low']:+.2f} to {b['high']:+.2f}R  chance above zero {b['p_above_zero']:.0%}")
+
+    print("Your current settings (profile.json), every trade since the data starts:")
+    print(line("  before costs", prof["r"]))
+    print(line("  after a typical spread", prof["r_net"]))
+    print("\nBy market, after spread:")
+    for sym, g in prof.groupby("symbol"):
+        print(line(f"  {sym}", g["r_net"]))
+
+    folds, oos = validate.walk_forward(trades, pid, a.train_days, a.test_days)
+    print(f"\nWalk-forward: pick the best of {len(cs)} setting combinations on {a.train_days} days, "
+          f"trade the next {a.test_days} days unseen.")
+    for f in folds.itertuples():
+        print(f"  test {f.test}: picked #{f.picked} {f.test_avg:+.2f}R over {f.test_trades}   "
+              f"profile {f.profile_avg:+.2f}R over {f.profile_trades}")
+    if len(oos):
+        same = prof[prof["time"] >= oos["time"].min()]
+        print(line("  re-tuned each window (unseen)", oos["r_net"]))
+        print(line("  profile, same windows", same["r_net"]))
+
+    events = Path(news.EVENTS_FILE)
+    if events.exists():
+        ev = news.load_events(events)
+        near = news.near_news(prof["symbol"], prof["time"], ev, pd.Timedelta(hours=a.news_hours), pd.Timedelta(hours=a.news_hours))
+        print(f"\nEntries within {a.news_hours:g}h of high-impact news ({events}):")
+        print(line("  near news", prof.loc[near, "r_net"]))
+        print(line("  the rest", prof.loc[~near, "r_net"]))
+    print("\nR = the amount risked per trade. Spread assumptions: icc/validate.py SPREAD.")
+    return 0
+
+
 def cmd_import(a) -> int:
     df = trades_mod.import_files(a.files, a.tz)
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
@@ -148,6 +197,13 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--risk", type=float, default=1.0, help="percent of equity risked per trade")
     s.add_argument("--reset", action="store_true", help="start a new ledger")
     s.set_defaults(fn=cmd_paper)
+
+    s = sub.add_parser("validate", help="walk-forward, bootstrap, spread and news checks of the current settings")
+    common(s)
+    s.add_argument("--train-days", type=int, default=365)
+    s.add_argument("--test-days", type=int, default=90)
+    s.add_argument("--news-hours", type=float, default=2.0, help="window either side of a release")
+    s.set_defaults(fn=cmd_validate)
 
     s = sub.add_parser("import-trades", help="read TradingView Paper Trading exports (order history, balance history, activity log)")
     s.add_argument("files", nargs="+", help="the exported CSVs, or a folder holding them")
