@@ -23,6 +23,7 @@ pip install -r requirements.txt
 python -m icc scan              # where each market stands right now
 python -m icc scan --all        # ...including indications and corrections in the last 24h
 python -m icc backtest          # replay the rules over ~2 years of hourly candles
+python -m icc validate          # walk-forward, spread, luck and news checks (~4 minutes)
 python -m pytest                # the test suite
 ```
 
@@ -187,6 +188,10 @@ The profile is also not a copy of your trading. It was fitted to the 86 trades y
 hours or longer (Oct 2025 – Nov 2026): the best settings fire within 12 hours of 24 of
 them (28%), and about one in eleven of its signals is a trade you took. Refit with
 `python -m icc learn --min-hold 12` after a fresh export.
+
+After a typical spread the profile is about break-even (-0.01R a trade), re-tuning it on past
+data does not reliably help, and a news filter would have made it worse.
+Details and numbers: [docs/VALIDATION.md](docs/VALIDATION.md).
 
 ## Good to know
 
