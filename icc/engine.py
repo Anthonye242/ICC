@@ -255,11 +255,14 @@ def run(df: pd.DataFrame, inst: Instrument, cfg: Config, now: pd.Timestamp | Non
                     s.corr_ext = adverse
                 if d * (adverse - s.level) <= 0:
                     s.touched = True
-                if d * (adverse - s.creator) < 0:
-                    s.phase = "invalid"
-                    if d == primary:
-                        event(i, "invalid", direction=_side(d), reason="price went through the creator")
-                elif d == primary and s.corr_start != i and _triggered(s, d, c, i, entry, cfg):
+
+            # An outside bar can extend the move and break its creator at the same time.
+            if d * (adverse - s.creator) < 0:
+                s.phase = "invalid"
+                if d == primary:
+                    event(i, "invalid", direction=_side(d), reason="price went through the creator")
+            elif s.phase == "correction":
+                if d == primary and s.corr_start != i and _triggered(s, d, c, i, entry, cfg):
                     plan = _plan(s, d, c, entry, setup_tf, bias_tf, cfg)
                     plan.update(
                         symbol=inst.name, time=t_close, session=session_of(t_close),

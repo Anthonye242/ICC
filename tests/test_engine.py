@@ -43,6 +43,21 @@ def test_setup_dies_when_price_goes_through_the_creator():
     assert not [t for t in res.trades if t["direction"] == "buy" and t["indication_level"] == pytest.approx(105.1)]
 
 
+@pytest.mark.parametrize("direction", ["buy", "sell"])
+def test_creator_break_invalidates_even_when_bar_extends_the_indication(direction):
+    closes = path(TEXTBOOK_BUY)[:100]
+    df = bars_from_closes(closes if direction == "buy" else 220 - closes)
+    outside_bar = df.index[-1]
+    # The last bar extends the indication and crosses the creator in the other direction.
+    df.loc[outside_bar, ["high", "low"]] = [114.0, 100.8] if direction == "buy" else [119.2, 106.0]
+
+    res = run(df)
+    events = [e for e in res.events if e["direction"] == direction]
+    assert [e["type"] for e in events] == ["indication", "invalid"]
+    assert events[-1]["time"] == outside_bar + pd.Timedelta(hours=1)
+    assert not res.state["by_direction"][direction]["primary"]
+
+
 def test_low_reward_entries_are_skipped():
     res = run(bars_from_closes(path(TEXTBOOK_BUY)), Config(setup_swing=1, entry_swing=1, bias_swing=1, min_rr=5))
     assert not res.trades
