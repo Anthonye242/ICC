@@ -70,3 +70,26 @@ EURUSD adds the ECB, GBPUSD the BoE, GBPJPY the BoE, BoJ and US.
   news filter improves ICC here; avoiding the release minute itself is still sensible practice.
 - Not used: "trades open during news did much better". That comparison is biased, because
   losing trades are stopped out quickly and so are less often open when news comes out.
+
+## 4. Kronos forecast as a second opinion: no usable signal
+
+[Kronos](https://github.com/shiyu-coder/Kronos) is a pretrained candlestick forecaster. For every
+entry since 1 Oct 2025 (after Kronos was released, so it cannot have trained on them) Kronos-small
+was given the 400 one-hour candles up to the entry and asked for the next 24 (average of 5
+samples). "Agrees" means its forecast close 24 hours later is on the trade's side.
+`experiments/kronos_filter.py`; 508 entries, about 7 seconds each on 4 CPU cores.
+
+| Rule set | Trades | All | Kronos agrees | Kronos disagrees | Gap this big by luck |
+|---|---|---|---|---|---|
+| Current settings | 319 | +0.12R | -0.38R (75 trades) | +0.27R (244) | 4% |
+| Structure-trigger variant | 216 | +0.40R | +0.80R (49 trades) | +0.28R (167) | 25% |
+
+(After spread. "By luck" = how often a random split of the same trades gives a gap that large.)
+
+- Kronos agrees with only 23% of entries: right after a breakout it mostly forecasts a pullback.
+- The filter points in opposite directions on two similar rule sets. On the current settings,
+  agreement went with *worse* trades on five of six markets; on the structure variant, with
+  better ones. A signal that flips sign like this is not one to trade on, and the "reverse"
+  reading (take only trades Kronos disagrees with) was found after looking, so it is not
+  evidence either.
+- Not adopted. The agent and the indicator do not use Kronos.

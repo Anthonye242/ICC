@@ -190,7 +190,8 @@ them (28%), and about one in eleven of its signals is a trade you took. Refit wi
 `python -m icc learn --min-hold 12` after a fresh export.
 
 After a typical spread the profile is about break-even (-0.01R a trade), re-tuning it on past
-data does not reliably help, and a news filter would have made it worse.
+data does not reliably help, a news filter would have made it worse, and a Kronos forecast
+filter gave no consistent signal.
 Details and numbers: [docs/VALIDATION.md](docs/VALIDATION.md).
 
 ## Good to know
