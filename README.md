@@ -107,8 +107,8 @@ price feed as your chart.
 
 1. The script is already saved in your TradingView account as **ICC - Indication,
    Correction, Continuation** (Indicators → My scripts). Add it to any chart (1H matches the agent). Its name on
-   the chart reads **ICC v7**; if it reads anything else, an older copy is on the chart.
-2. Create an alert → Condition: **ICC v7** → **Any alert() function call**. Messages carry
+   the chart reads **ICC v8**; if it reads anything else, an older copy is on the chart.
+2. Create an alert → Condition: **ICC v8** → **Any alert() function call**. Messages carry
    entry, stop, target and reward:risk. Repeat per symbol.
 3. The indicator stays quiet and never leaves old setups on the chart. Blue is the buy
    side, orange the sell side, and a solid triangle marks each entry. What it draws
@@ -125,6 +125,13 @@ price feed as your chart.
    - **Nothing is live:** two thin grey lines, the swing high whose break would start a buy
      indication and the swing low whose break would start a sell indication.
 
+   Each line starts at the candle where its level was made (the swing for the indication,
+   the extreme for the continuation). One tag to the right of the last candle names the
+   side, timeframe and phase and lists the levels, for example
+   "BUY 4H · correction / Indication … / Correction … / Continuation …", or
+   "Next 4H indication / Buy above … / Sell below …". It only updates on closed candles,
+   so nothing flickers while a candle is forming.
+
    Stop and target lines, the "setup dead" line, a status box, history markers and shading
    are switches under its Display settings, off by default. Its default inputs are the
    tuned settings in `profile.json`.
@@ -139,7 +146,7 @@ The indicator works on any chart timeframe. The chart is where entries are taken
 | Monthly | Monthly swings |
 
 So the 1H and 4H charts show the same 4H levels, and the daily and weekly charts each show
-their own. The indication tag names the timeframe ("Indication (buy 4H)"), and alert
+their own. The tag names the timeframe ("BUY 4H · indication"), and alert
 messages say which pair fired. A different setup timeframe can be forced in the settings.
 An alert follows the timeframe of the chart it was created on, so create one per timeframe
 you want alerts from. The tuned settings were learned from 1H entries on 4H setups; on
