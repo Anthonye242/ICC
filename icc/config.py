@@ -46,9 +46,15 @@ class Config:
     # gets back through the level while the creator still holds.
     reentries: int = 0
 
-    bias_filter: str = "off"  # off | require (bias-TF trend must agree)
+    bias_filter: str = "off"  # require: bias agrees | aligned: setup agrees and bias doesn't oppose
     max_setup_bars: int = 240  # entry-TF bars before an untriggered setup is dropped
     atr_len: int = 14
+
+    # Optional swing-trading rules. The profile's existing trigger also supports "structure".
+    require_depth: bool = False  # even a level retest must meet both pullback minimums
+    confirm_pullback: bool = False  # require a confirmed entry-TF pivot at the correction extreme
+    london_ny_only: bool = False  # restrict entry closes, never exits
+    breakeven_at_extreme: bool = False  # protect the runner from the next bar onwards
 
     def to_dict(self) -> dict:
         return asdict(self)

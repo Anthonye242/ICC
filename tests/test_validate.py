@@ -53,3 +53,22 @@ def test_news_window_and_held_through():
     # a UK release does not count for gold
     assert not news.near_news(pd.Series(["XAUUSD"]), pd.Series(pd.to_datetime(["2025-01-10T11:00Z"])), ev,
                               pd.Timedelta(hours=0), pd.Timedelta(hours=0)).iloc[0]
+
+
+def test_astra_options_are_off_unless_asked_for():
+    from experiments.astra import VARIANTS
+    from icc.config import Config
+
+    # None of the tested options was adopted, so neither the defaults nor the profile use them.
+    assert VARIANTS["Profile"] == {}
+    for cfg in (Config(), Config.load("profile.json")):
+        assert cfg.bias_filter == "off"
+        assert not any((cfg.require_depth, cfg.confirm_pullback, cfg.london_ny_only, cfg.breakeven_at_extreme))
+
+
+def test_astra_bootstrap_pairs_the_same_months_across_strategies():
+    from experiments.astra import monthly_difference
+
+    profile = _trades([(0, "2026-02-10", -1), (0, "2026-03-15", 5), (0, "2026-03-16", -1)])
+    candidate = profile.assign(r_net=profile.r_net + 0.5)
+    assert np.allclose(monthly_difference(profile, candidate), [0.5, 0.5])

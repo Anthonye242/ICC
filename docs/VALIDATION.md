@@ -93,3 +93,39 @@ samples). "Agrees" means its forecast close 24 hours later is on the trade's sid
   reading (take only trades Kronos disagrees with) was found after looking, so it is not
   evidence either.
 - Not adopted. The agent and the indicator do not use Kronos.
+
+## 5. Rule options from a second reader (Astra 6.3): none confirmed
+
+A second model was given the rulebook and asked where the engine differs from the method as
+taught, then to turn the main gaps into options and test them. To keep the test fair it only
+had candles up to 31 March 2026; April to December 2026 was held back.
+Its reading of the strategy: [ASTRA_UNDERSTANDING.md](ASTRA_UNDERSTANDING.md).
+Its tests: [ASTRA_RESULTS.md](ASTRA_RESULTS.md). Re-run the check: `python -m experiments.holdout`.
+
+| Option (all off by default) | What it asks for | Before April 2026 | Held-back months |
+|---|---|---:|---:|
+| Current profile | | -0.03R (456) | +0.03R (206) |
+| `trigger: structure` | close past the 1H swing of the pullback, not just the level | -0.03R (233) | -0.19R (100) |
+| `confirm_pullback` | the correction low/high must be a confirmed 1H swing | -0.02R (359) | +0.07R (155) |
+| both together (its recommendation) | | +0.04R (229) | -0.17R (98) |
+| `require_depth` | a touch of the level is not enough; the pullback must be deep | -0.02R (325) | -0.04R (141) |
+| `bias_filter: aligned` | 4H agrees and the Daily does not oppose | -0.11R (303) | +0.00R (133) |
+| `london_ny_only` | entries in London and New York hours only | +0.01R (341) | +0.11R (143) |
+| `breakeven_at_extreme` | stop to entry once the indication extreme is reached | -0.03R (578) | -0.02R (255) |
+
+(Average per trade after spread, trades in brackets.)
+
+- The recommended combination looked best on the months it was built on and worst on the
+  months held back. This is the same pattern as the walk-forward test in section 2.
+- Gold was +0.51R per trade before April 2026 and -0.13R after (29 trades). "Gold is the
+  strong market" from section 1 rests on the earlier period and should not be relied on.
+- The "structure" entry looked like the one steady improvement in section 2. On the held-back
+  months it was the weakest entry rule.
+- The entry options match fewer of the trader's own entries than the current profile does
+  (13 to 15 of 86, against 24), so they are not closer to how the trader trades either.
+- Nothing adopted. The profile, the indicator and the hourly job are unchanged.
+
+What this says overall: changing settings and adding filters has now been tried four ways
+(re-tuning, news, a forecast model, rule options from the rulebook) and none has produced an
+edge that survives unseen data. The current profile coincides with about a quarter of the
+trader's swing entries, so most of what the trader does is not in these rules yet.
