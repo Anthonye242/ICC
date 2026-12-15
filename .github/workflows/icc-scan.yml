@@ -41,6 +41,14 @@ jobs:
             echo '```'
             python -m icc paper --offline
             echo '```'
+            echo "## Daily setup: where each market stands"
+            echo '```'
+            python -m icc scan --read daily --offline --hours 24
+            echo '```'
+            echo "## Daily setup: paper ledger"
+            echo '```'
+            python -m icc paper --read daily --offline
+            echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Remember which alerts were already sent
         if: env.TELEGRAM_BOT_TOKEN != '' || env.DISCORD_WEBHOOK_URL != ''
@@ -51,4 +59,6 @@ jobs:
           restore-keys: icc-alert-state-
       - name: Send new entries and exits
         if: env.TELEGRAM_BOT_TOKEN != '' || env.DISCORD_WEBHOOK_URL != ''
-        run: python -m icc scan --offline --notify --hours 6
+        run: |
+          python -m icc scan --offline --notify --hours 6
+          python -m icc scan --read daily --offline --notify --hours 6

@@ -13,23 +13,44 @@ from .config import DEFAULT_WATCHLIST, Config, resolve
 from .data import get_candles
 
 PAPER_FILE = Path("data/paper.json")
+# A "read" is one way of reading the ICC: which timeframe holds the setup. Each has its own
+# settings file, its own paper ledger and, apart from the first, a label on its alerts.
+READS = {
+    "4h": (Path("profile.json"), PAPER_FILE, ""),
+    "daily": (Path("profile.daily.json"), Path("data/paper.daily.json"), "Daily setup"),
+}
 ALERT_TYPES = ("entry", "indication", "correction", "invalid", "exit")
 
 
-def _run_all(symbols: list[str], cfg: Config, refresh: bool) -> list[engine.Result]:
+def _read(a) -> tuple[Config, Path, str]:
+    """Settings, paper ledger and alert label for the read chosen with --read."""
+    profile, ledger, label = READS[getattr(a, "read", "4h")]
+    if label and not profile.exists():
+        raise SystemExit(f"{profile} is missing, so the {label.lower()} read has no settings.")
+    return Config.load(profile), ledger, label
+
+
+def _run_all(symbols: list[str], cfg: Config, refresh: bool, label: str = "") -> list[engine.Result]:
     out = []
     for name in symbols:
         inst = resolve(name)
         try:
-            out.append(engine.run(get_candles(inst, cfg.entry_tf, refresh=refresh), inst, cfg))
+            res = engine.run(get_candles(inst, cfg.entry_tf, refresh=refresh), inst, cfg)
         except Exception as e:  # one bad feed should not stop the rest of the watchlist
             print(f"{name}: could not load candles ({e})", file=sys.stderr)
+            continue
+        if label:
+            for e in res.events:
+                e["read"] = label
+        out.append(res)
     return out
 
 
 def cmd_scan(a) -> int:
-    cfg = Config.load()
-    results = _run_all(a.symbols or DEFAULT_WATCHLIST, cfg, not a.offline)
+    cfg, _, label = _read(a)
+    results = _run_all(a.symbols or DEFAULT_WATCHLIST, cfg, not a.offline, label)
+    if label:
+        print(f"{label}: ICC read on the {cfg.setup_tf} chart, entries on the {cfg.entry_tf}\n")
     cutoff = pd.Timestamp.now(tz="UTC") - pd.Timedelta(hours=a.hours)
     wanted = ALERT_TYPES if a.all else ("entry", "exit")
     recent = sorted(
@@ -51,7 +72,7 @@ def cmd_scan(a) -> int:
 
 
 def cmd_backtest(a) -> int:
-    cfg = Config.load()
+    cfg, _, _ = _read(a)
     results = _run_all(a.symbols or DEFAULT_WATCHLIST, cfg, not a.offline)
     since = pd.Timestamp(a.since, tz="UTC") if a.since else None
     everything = []
@@ -71,13 +92,14 @@ def cmd_backtest(a) -> int:
 
 
 def cmd_paper(a) -> int:
-    cfg = Config.load()
-    if a.reset or not PAPER_FILE.exists():
-        PAPER_FILE.parent.mkdir(parents=True, exist_ok=True)
+    cfg, ledger, label = _read(a)
+    if a.reset or not ledger.exists():
+        ledger.parent.mkdir(parents=True, exist_ok=True)
         start = pd.Timestamp(a.since, tz="UTC") if a.since else pd.Timestamp.now(tz="UTC")
-        PAPER_FILE.write_text(json.dumps({"started": start.isoformat(), "equity": a.equity, "risk_pct": a.risk}))
-        print(f"Paper account opened at {start:%d %b %Y %H:%M} UTC with {a.equity:,.0f}, risking {a.risk}% per trade.\n")
-    book = json.loads(PAPER_FILE.read_text())
+        ledger.write_text(json.dumps({"started": start.isoformat(), "equity": a.equity, "risk_pct": a.risk}))
+        name = f"Paper account ({label.lower()})" if label else "Paper account"
+        print(f"{name} opened at {start:%d %b %Y %H:%M} UTC with {a.equity:,.0f}, risking {a.risk}% per trade.\n")
+    book = json.loads(ledger.read_text())
     start = pd.Timestamp(book["started"])
     results = _run_all(a.symbols or DEFAULT_WATCHLIST, cfg, not a.offline)
     mine = sorted((t for r in results for t in r.trades if t["time"] >= start), key=lambda t: t["time"])
@@ -92,6 +114,55 @@ def cmd_paper(a) -> int:
     if s["trades"]:
         print(f"closed P&L {s['total_r'] * risk_cash:+,.0f} on {book['equity']:,.0f} "
               f"(fixed {book['risk_pct']}% risk per trade, before spread and commission)")
+    return 0
+
+
+def cmd_validate(a) -> int:
+    from . import news, validate
+
+    cfg = Config.load()
+    names = a.symbols or DEFAULT_WATCHLIST
+    candles = {}
+    for name in names:
+        try:
+            candles[name] = get_candles(resolve(name), cfg.entry_tf, refresh=not a.offline)
+        except Exception as e:
+            print(f"{name}: could not load candles ({e})", file=sys.stderr)
+    cs, trades = validate.grid_trades(candles, cfg)
+    pid = cs.index(validate.profile_combo(cfg))
+    prof = trades[trades["combo"] == pid].sort_values("time")
+
+    def line(label, r):
+        s, b = validate.summarize(r), validate.bootstrap(r)
+        return (f"{label:<34} {s['trades']:>4} trades  win {s['win_rate']:.0%}  avg {s['avg_r']:+.2f}R  "
+                f"likely range {b['low']:+.2f} to {b['high']:+.2f}R  chance above zero {b['p_above_zero']:.0%}")
+
+    print("Your current settings (profile.json), every trade since the data starts:")
+    print(line("  before costs", prof["r"]))
+    print(line("  after a typical spread", prof["r_net"]))
+    print("\nBy market, after spread:")
+    for sym, g in prof.groupby("symbol"):
+        print(line(f"  {sym}", g["r_net"]))
+
+    folds, oos = validate.walk_forward(trades, pid, a.train_days, a.test_days)
+    print(f"\nWalk-forward: pick the best of {len(cs)} setting combinations on {a.train_days} days, "
+          f"trade the next {a.test_days} days unseen.")
+    for f in folds.itertuples():
+        print(f"  test {f.test}: picked #{f.picked} {f.test_avg:+.2f}R over {f.test_trades}   "
+              f"profile {f.profile_avg:+.2f}R over {f.profile_trades}")
+    if len(oos):
+        same = prof[prof["time"] >= oos["time"].min()]
+        print(line("  re-tuned each window (unseen)", oos["r_net"]))
+        print(line("  profile, same windows", same["r_net"]))
+
+    events = Path(news.EVENTS_FILE)
+    if events.exists():
+        ev = news.load_events(events)
+        near = news.near_news(prof["symbol"], prof["time"], ev, pd.Timedelta(hours=a.news_hours), pd.Timedelta(hours=a.news_hours))
+        print(f"\nEntries within {a.news_hours:g}h of high-impact news ({events}):")
+        print(line("  near news", prof.loc[near, "r_net"]))
+        print(line("  the rest", prof.loc[~near, "r_net"]))
+    print("\nR = the amount risked per trade. Spread assumptions: icc/validate.py SPREAD.")
     return 0
 
 
@@ -124,9 +195,12 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="icc", description="ICC (Indication, Correction, Continuation) trading agent")
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    def common(sp):
+    def common(sp, reads=True):
         sp.add_argument("symbols", nargs="*", help=f"default: {' '.join(DEFAULT_WATCHLIST)}")
         sp.add_argument("--offline", action="store_true", help="use cached candles, do not download")
+        if reads:
+            sp.add_argument("--read", choices=list(READS), default="4h",
+                            help="which ICC read to use: the 4H setup (default) or the Daily setup")
 
     s = sub.add_parser("scan", help="where every market stands right now, and fresh entries")
     common(s)
@@ -148,6 +222,13 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--risk", type=float, default=1.0, help="percent of equity risked per trade")
     s.add_argument("--reset", action="store_true", help="start a new ledger")
     s.set_defaults(fn=cmd_paper)
+
+    s = sub.add_parser("validate", help="walk-forward, bootstrap, spread and news checks of the current settings")
+    common(s, reads=False)
+    s.add_argument("--train-days", type=int, default=365)
+    s.add_argument("--test-days", type=int, default=90)
+    s.add_argument("--news-hours", type=float, default=2.0, help="window either side of a release")
+    s.set_defaults(fn=cmd_validate)
 
     s = sub.add_parser("import-trades", help="read TradingView Paper Trading exports (order history, balance history, activity log)")
     s.add_argument("files", nargs="+", help="the exported CSVs, or a folder holding them")

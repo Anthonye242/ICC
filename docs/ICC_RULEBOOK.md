@@ -141,9 +141,27 @@ These are the numbers Sci leaves to the eye. They are the first things the
 - `tp_mode: rr`: a fixed reward:risk target instead of the indication extreme, for
   holding toward the next higher-timeframe level the way Sci's 1:7 example does.
 
+## Options added for testing, all off
+
+Each is a stricter reading of a passage above. None improved results on unseen data
+([VALIDATION.md](VALIDATION.md), section 5), so the agent does not use them.
+
+- `confirm_pullback`: the correction's low (high for a sell) must be a confirmed entry-timeframe
+  swing, not just the deepest wick so far. "Only higher lows and lower highs."
+- `require_depth`: a touch of the indication level no longer counts as a correction on its
+  own; the pullback must also meet the depth minimums.
+- `bias_filter: aligned`: the setup timeframe's trend must agree and the bias timeframe must
+  not oppose. Looser than `require`, which also rejects an unclear Daily.
+- `london_ny_only`: entries only in London and New York hours. Exits are never blocked.
+- `breakeven_at_extreme`: once the indication extreme (the first target) is reached, the stop
+  moves to entry and the trade runs on toward the full target. Sci does not state this rule.
+
 ## What is not in here yet
 
-- Reading the ICC on the daily chart and entering from the 4H (Sci's "Daily & 4H combo").
-  The agent reads the setup on the 4H and uses the daily only as context.
+- Sci's "Daily & 4H combo" exactly as taught: ICC on the daily chart, entry from the 4H.
+  What the agent has instead is a second read with the setup on the Daily and the entry from
+  the 1H (`--read daily`, settings in `profile.daily.json`). The 1H entry was kept because
+  it coincides with more of the trader's own entries than a 4H entry does (16 against 12 of
+  86). The two reads run side by side and never share a trade or a ledger.
 - Risk per trade and position sizing. Sci has a separate video on risk management that was
   not read for this pass.

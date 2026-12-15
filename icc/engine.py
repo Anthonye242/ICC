@@ -182,10 +182,16 @@ def run(df: pd.DataFrame, inst: Instrument, cfg: Config, now: pd.Timestamp | Non
                 _close(trade, t_close, trade["stop"], "stop")
             elif d * (favour - trade["target"]) >= 0:
                 _close(trade, t_close, trade["target"], "target")
+            elif (cfg.breakeven_at_extreme and "initial_stop" not in trade
+                  and d * (favour - trade["indication_extreme"]) >= 0):
+                # The old stop governed this entire bar. Keep risk in original R units.
+                trade["initial_stop"] = trade["stop"]
+                trade["stop"] = trade["entry"]
             if trade["status"] != "open":
                 event(i, "exit", direction=trade["direction"], reason=trade["exit_reason"], r=trade["r"])
                 s = trade_setup
-                if (trade["exit_reason"] == "stop" and s.entries <= cfg.reentries and s.phase == "entered"
+                if (trade["exit_reason"] == "stop" and trade["r"] < 0
+                        and s.entries <= cfg.reentries and s.phase == "entered"
                         and slots[d] is s and d * (adverse - s.creator) >= 0):
                     # Stopped out but the creator held: the level can be traded again.
                     s.phase, s.corr_start, s.touched, s.skip_noted = "correction", i, True, False
@@ -245,7 +251,7 @@ def run(df: pd.DataFrame, inst: Instrument, cfg: Config, now: pd.Timestamp | Non
                     pullback = d * (s.extreme - adverse)
                     leg = d * (s.extreme - s.creator)
                     deep = pullback >= cfg.min_retrace * leg and pullback >= cfg.min_pullback_atr * setup_tf.atr
-                    if deep or d * (adverse - s.level) <= 0:
+                    if deep or (not cfg.require_depth and d * (adverse - s.level) <= 0):
                         s.phase, s.corr_ext, s.corr_start = "correction", adverse, i
                         if d == primary:
                             event(i, "correction", direction=_side(d), level=s.level, extreme=s.extreme)
@@ -255,11 +261,14 @@ def run(df: pd.DataFrame, inst: Instrument, cfg: Config, now: pd.Timestamp | Non
                     s.corr_ext = adverse
                 if d * (adverse - s.level) <= 0:
                     s.touched = True
-                if d * (adverse - s.creator) < 0:
-                    s.phase = "invalid"
-                    if d == primary:
-                        event(i, "invalid", direction=_side(d), reason="price went through the creator")
-                elif d == primary and s.corr_start != i and _triggered(s, d, c, i, entry, cfg):
+
+            # An outside bar can extend the move and break its creator at the same time.
+            if d * (adverse - s.creator) < 0:
+                s.phase = "invalid"
+                if d == primary:
+                    event(i, "invalid", direction=_side(d), reason="price went through the creator")
+            elif s.phase == "correction":
+                if d == primary and s.corr_start != i and _triggered(s, d, c, i, entry, cfg):
                     plan = _plan(s, d, c, entry, setup_tf, bias_tf, cfg)
                     plan.update(
                         symbol=inst.name, time=t_close, session=session_of(t_close),
@@ -333,12 +342,26 @@ def _correction_swing(s: Setup, d: int, entry: TF) -> Swing | None:
     return None
 
 
+def _confirmed_pullback(s: Setup, entry: TF) -> bool:
+    """The deepest point so far must itself be a confirmed higher low / lower high."""
+    if s.d * (s.corr_ext - s.creator) <= 0:
+        return False
+    for sw in reversed(entry.swings):
+        if sw.index < s.corr_start:
+            break
+        if sw.kind == -s.d and sw.price == s.corr_ext:
+            return True
+    return False
+
+
 def _triggered(s: Setup, d: int, close: float, i: int, entry: TF, cfg: Config) -> bool:
     if i - s.corr_start < cfg.min_correction_bars:
         return False
     if d * (close - s.level) <= 0:  # must be back through the indication level
         return False
     if d * (close - s.extreme) >= 0:  # already at the target: nothing left to take
+        return False
+    if cfg.confirm_pullback and not _confirmed_pullback(s, entry):
         return False
     sw = _correction_swing(s, d, entry)
     structure = sw is not None and d * (close - sw.price) > 0
@@ -370,6 +393,10 @@ def _reject(plan: dict, d: int, trade: dict | None, bias_tf: TF, cfg: Config) ->
         return f"reward:risk {plan['rr']:.2f} is below {cfg.min_rr}"
     if cfg.bias_filter == "require" and bias_tf.trend != d:
         return f"{cfg.bias_tf} trend does not agree"
+    if cfg.bias_filter == "aligned" and (plan["setup_trend"] != d or bias_tf.trend == -d):
+        return f"{cfg.setup_tf} trend does not agree or {cfg.bias_tf} trend opposes"
+    if cfg.london_ny_only and plan["session"] not in ("London", "New York"):
+        return "outside London and New York sessions"
     if trade is not None:
         return "already in a trade on this symbol"
     return None
@@ -389,6 +416,8 @@ def _waiting_for(s: Setup, entry: TF, cfg: Config) -> str | None:
     if s.phase == "indication":
         return f"a pullback from {s.extreme:.5g} (no trade on the indication itself)"
     if s.phase == "correction":
+        if cfg.confirm_pullback and not _confirmed_pullback(s, entry):
+            return f"a confirmed {cfg.entry_tf} {'higher low' if s.d > 0 else 'lower high'} at {s.corr_ext:.5g}"
         sw = _correction_swing(s, s.d, entry)
         lvl = s.level
         if cfg.trigger != "reclaim" and sw is not None:

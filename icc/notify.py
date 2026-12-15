@@ -39,7 +39,8 @@ def send(text: str) -> list[str]:
 
 
 def event_key(e: dict) -> str:
-    return f"{e['symbol']}|{e['type']}|{e['time'].isoformat()}"
+    key = f"{e['symbol']}|{e['type']}|{e['time'].isoformat()}"
+    return f"{key}|{e['read']}" if e.get("read") else key  # a second read alerts separately
 
 
 def unseen(events: list[dict]) -> list[dict]:

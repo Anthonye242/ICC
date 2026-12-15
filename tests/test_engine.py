@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import pandas as pd
 import pytest
 
@@ -43,6 +45,21 @@ def test_setup_dies_when_price_goes_through_the_creator():
     assert not [t for t in res.trades if t["direction"] == "buy" and t["indication_level"] == pytest.approx(105.1)]
 
 
+@pytest.mark.parametrize("direction", ["buy", "sell"])
+def test_creator_break_invalidates_even_when_bar_extends_the_indication(direction):
+    closes = path(TEXTBOOK_BUY)[:100]
+    df = bars_from_closes(closes if direction == "buy" else 220 - closes)
+    outside_bar = df.index[-1]
+    # The last bar extends the indication and crosses the creator in the other direction.
+    df.loc[outside_bar, ["high", "low"]] = [114.0, 100.8] if direction == "buy" else [119.2, 106.0]
+
+    res = run(df)
+    events = [e for e in res.events if e["direction"] == direction]
+    assert [e["type"] for e in events] == ["indication", "invalid"]
+    assert events[-1]["time"] == outside_bar + pd.Timedelta(hours=1)
+    assert not res.state["by_direction"][direction]["primary"]
+
+
 def test_low_reward_entries_are_skipped():
     res = run(bars_from_closes(path(TEXTBOOK_BUY)), Config(setup_swing=1, entry_swing=1, bias_swing=1, min_rr=5))
     assert not res.trades
@@ -84,3 +101,99 @@ def test_a_stopped_out_level_can_be_traded_again_only_when_allowed():
     assert [(t["attempt"], t["exit_reason"]) for t in again] == [(1, "stop"), (2, "target")]
     assert again[1]["indication_level"] == again[0]["indication_level"]
     assert again[1]["stop"] < again[0]["stop"]  # the second stop sits under the deeper low
+
+
+def test_structure_waits_for_the_turn_even_after_the_level_is_reclaimed():
+    df = bars_from_closes(path(TEXTBOOK_BUY))
+    early, = run(df, replace(CFG, trigger="either")).trades
+    turn, = run(df, replace(CFG, trigger="structure")).trades
+    assert early["time"] < turn["time"]
+    assert early["indication_level"] < early["entry"] < 106.6 < turn["entry"]
+
+
+@pytest.mark.parametrize("sell", [False, True])
+def test_pullback_pivot_waits_for_the_right_hand_bars_at_the_deepest_point(sell):
+    closes = path(TEXTBOOK_BUY)
+    df = bars_from_closes(220 - closes if sell else closes)
+    cfg = replace(CFG, trigger="either", entry_swing=4)
+    # A shallower pivot at hour 118 is already confirmed. The low/high at 132 is not.
+    assert run(df.iloc[:136], cfg).trades
+    strict = replace(cfg, confirm_pullback=True)
+    assert not run(df.iloc[:136], strict).trades
+    trade, = run(df.iloc[:137], strict).trades
+    assert trade["time"] == df.index[137]
+    assert trade["correction_extreme"] == pytest.approx(116.6 if sell else 103.4)
+
+
+@pytest.mark.parametrize("minimum", [{"min_retrace": 0.9}, {"min_pullback_atr": 10}])
+def test_depth_requires_both_minimums_even_on_a_level_touch(minimum):
+    df = bars_from_closes(path(TEXTBOOK_BUY))
+    cfg = replace(CFG, **minimum)
+    assert run(df, cfg).trades
+    strict = run(df, replace(cfg, require_depth=True))
+    assert not strict.trades
+    assert not any(e["type"] == "correction" for e in strict.events)
+    assert run(df, replace(CFG, require_depth=True)).trades
+
+
+@pytest.mark.parametrize("setup_swing,bias_tf,expected", [
+    (1, "1D", (-1, 0)), (2, "1D", (1, 0)), (2, "6H", (1, -1)), (2, "8H", (1, 1)),
+])
+def test_alignment_requires_setup_and_tolerates_an_unclear_bias(setup_swing, bias_tf, expected):
+    df = bars_from_closes(path(TEXTBOOK_BUY))
+    cfg = replace(CFG, setup_swing=setup_swing, bias_tf=bias_tf)
+    trade, = run(df, cfg).trades
+    assert (trade["setup_trend"], trade["bias_trend"]) == expected
+    assert bool(run(df, replace(cfg, bias_filter="aligned")).trades) == (expected in [(1, 0), (1, 1)])
+
+
+@pytest.mark.parametrize("shift,session", [(-8, "London"), (0, "New York"), (4, "Asia")])
+def test_session_uses_entry_close_and_never_blocks_exits(shift, session):
+    df = bars_from_closes(path(TEXTBOOK_BUY))
+    df.index += pd.Timedelta(hours=shift)
+    ordinary, = run(df).trades
+    assert ordinary["session"] == session
+    filtered = run(df, replace(CFG, london_ny_only=True))
+    if session == "Asia":
+        assert not filtered.trades
+        assert any(e["type"] == "skipped" and "London" in e["reason"] for e in filtered.events)
+    else:
+        assert filtered.trades == [ordinary]
+
+
+@pytest.mark.parametrize("sell", [False, True])
+def test_breakeven_only_applies_after_the_extreme_bar_and_preserves_risk(sell):
+    closes = path(TEXTBOOK_BUY)[:148]
+    df = bars_from_closes(220 - closes if sell else closes)
+    # The bar hitting the extreme also trades through entry, but misses the original stop.
+    adverse = "high" if sell else "low"
+    df.loc[df.index[146:148], adverse] = 114 if sell else 106
+    cfg = replace(CFG, tp_mode="rr", tp_rr=5.4)
+    original, = run(df, cfg).trades
+    assert original["status"] == "open"
+    protected = replace(cfg, breakeven_at_extreme=True)
+    before, = run(df.iloc[:146], protected).trades
+    assert before["stop"] == original["stop"]
+    trade, = run(df, protected).trades
+    assert trade["initial_stop"] == original["stop"] and trade["risk"] == original["risk"]
+    assert trade["exit_time"] == df.index[147] + pd.Timedelta(hours=1)
+    assert trade["exit"] == trade["entry"] and trade["r"] == 0
+    # If the original stop and extreme both traded, the loss stands.
+    df.loc[df.index[146], adverse] = 118 if sell else 102
+    loss, = run(df, protected).trades
+    assert loss["r"] == pytest.approx(-1)
+
+
+@pytest.mark.parametrize("cfg", [
+    Config(trigger="structure", confirm_pullback=True, min_rr=0),
+    Config(trigger="either", bias_filter="aligned", require_depth=True, london_ny_only=True,
+           tp_mode="rr", tp_rr=5.4, breakeven_at_extreme=True, min_rr=0),
+    # the Daily read: setup on the 1D, entries on the 1H
+    Config(setup_tf="1D", setup_swing=2, entry_swing=2, trigger="structure", min_retrace=0.25, min_rr=0),
+])
+def test_optional_rules_do_not_revise_earlier_events(cfg):
+    df = random_walk()
+    full = run(df, cfg).events
+    assert sum(e["type"] == "entry" for e in full) >= 5
+    for cut in (1203, 2000, 2601):
+        assert run(df.iloc[:cut], cfg).events == [e for e in full if e["time"] <= df.index[cut]]

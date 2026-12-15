@@ -23,6 +23,8 @@ pip install -r requirements.txt
 python -m icc scan              # where each market stands right now
 python -m icc scan --all        # ...including indications and corrections in the last 24h
 python -m icc backtest          # replay the rules over ~2 years of hourly candles
+python -m icc validate          # walk-forward, spread, luck and news checks (~4 minutes)
+python -m icc scan --read daily  # the same, reading the ICC on the Daily instead of the 4H
 python -m pytest                # the test suite
 ```
 
@@ -106,13 +108,54 @@ Two things do run on other people's servers:
 price feed as your chart.
 
 1. The script is already saved in your TradingView account as **ICC - Indication,
-   Correction, Continuation** (Indicators → My scripts). Add it to a **1H** chart. It counts
-   as one of the 5 indicators your plan allows per chart.
-2. Create an alert → Condition: **ICC** → **Any alert() function call**. Messages carry
+   Correction, Continuation** (Indicators → My scripts). Add it to any chart (1H matches the agent). Its name on
+   the chart reads **ICC v8**; if it reads anything else, an older copy is on the chart.
+2. Create an alert → Condition: **ICC v8** → **Any alert() function call**. Messages carry
    entry, stop, target and reward:risk. Repeat per symbol.
-3. The indicator's default inputs are the tuned settings in `profile.json`. It draws only
-   the current setup (or open trade) and the BUY / SELL signals; history markers and
-   shading can be switched on under its Display settings.
+3. The indicator stays quiet and never leaves old setups on the chart. Blue is the buy
+   side, orange the sell side, and a solid triangle marks each entry. What it draws
+   depends on the state it is in:
+   - **A setup is live:** its three ICC levels.
+     - **Indication** (thick line): the swing level that was broken. Entries happen when a
+       candle closes back through it.
+     - **Correction** (shaded zone): from the indication level to the deepest point of the
+       pullback. It appears only once price has actually pulled back to the indication level.
+     - **Continuation** (dashed line): the far end of the indication move, which price
+       reaches again if the move continues.
+   - **The indicator is in a trade:** the same three levels of the setup that trade came
+     from, tagged "in trade", so the chart does not go blank.
+   - **Nothing is live:** two thin grey lines, the swing high whose break would start a buy
+     indication and the swing low whose break would start a sell indication.
+
+   Each line starts at the candle where its level was made (the swing for the indication,
+   the extreme for the continuation). One tag to the right of the last candle names the
+   side, timeframe and phase and lists the levels, for example
+   "BUY 4H · correction / Indication … / Correction … / Continuation …", or
+   "Next 4H indication / Buy above … / Sell below …". It only updates on closed candles,
+   so nothing flickers while a candle is forming.
+
+   Stop and target lines, the "setup dead" line, a status box, history markers and shading
+   are switches under its Display settings, off by default. Its default inputs are the
+   tuned settings in `profile.json`.
+
+The indicator works on any chart timeframe. The chart is where entries are taken:
+
+| Chart you are looking at | ICC levels come from |
+|---|---|
+| 15m, 1H, 4H (anything up to 4H) | 4H swings |
+| Daily | Daily swings |
+| Weekly | Weekly swings |
+| Monthly | Monthly swings |
+
+So the 1H and 4H charts show the same 4H levels, and the daily and weekly charts each show
+their own. The tag names the timeframe ("BUY 4H · indication"), and alert
+messages say which pair fired. A different setup timeframe can be forced in the settings.
+An alert follows the timeframe of the chart it was created on, so create one per timeframe
+you want alerts from. The tuned settings were learned from 1H entries on 4H setups; on
+other timeframes the same settings are applied but have not been tested against your
+trades. Daily setups use swings of at most 3 bars a side and weekly or longer at most 2.
+The Python agent (scan, paper ledger, hourly job) reads 4H setups with 1H entries, and since
+December 2026 also Daily setups with 1H entries as a second read (`--read daily`, below).
 
 **From this repo.** `python -m icc scan --notify` sends new events to Telegram
 (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`) and/or Discord (`DISCORD_WEBHOOK_URL`), each
@@ -124,7 +167,16 @@ on GitHub once you switch it on (instructions at the top of that file).
 ```bash
 python -m icc paper --equity 10000 --risk 1   # opens the ledger now; rerun any time to update
 python -m icc paper --reset --since 2026-11-01
+python -m icc paper --read daily              # the Daily read's own ledger
 ```
+
+**Two reads.** The agent reads the ICC twice: on the 4H (settings in `profile.json`) and on the
+Daily (`profile.daily.json`), both entered from the 1H. `scan`, `backtest` and `paper` take
+`--read daily`; without it they use the 4H read exactly as before. Each read has its own
+paper ledger (`data/paper.json`, `data/paper.daily.json`), and alerts from the Daily read
+start with `[Daily setup]`. The Daily read was added because it fires near 12 of the
+trader's swing entries that the 4H read misses ([docs/VALIDATION.md](docs/VALIDATION.md),
+section 6). It has not been shown to be profitable; the separate ledger is there to find out.
 
 The ledger lists every trade the agent has taken since the start date with its result
 in R and in money at a fixed risk per trade. Because the engine never uses a candle
@@ -147,6 +199,12 @@ The profile is also not a copy of your trading. It was fitted to the 86 trades y
 hours or longer (Oct 2025 – Nov 2026): the best settings fire within 12 hours of 24 of
 them (28%), and about one in eleven of its signals is a trade you took. Refit with
 `python -m icc learn --min-hold 12` after a fresh export.
+
+After a typical spread the profile is about break-even (-0.01R a trade), re-tuning it on past
+data does not reliably help, a news filter would have made it worse, and a Kronos forecast
+filter gave no consistent signal. Five stricter rule options suggested by a second model
+(Astra 6.3) were added, switched off, and tested on months held back from it: none held up.
+Details and numbers: [docs/VALIDATION.md](docs/VALIDATION.md).
 
 ## Good to know
 
