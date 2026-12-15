@@ -145,8 +145,9 @@ export, and prints totals only).
 "By chance" slides each market's signals by whole weeks and takes the best setting again, so
 choosing the best of the grid is allowed for. Both reads are clearly above it.
 
-- **The Daily read sees different trades.** 12 of its 16 are entries the 4H read misses.
-  Together the two reads cover 36 of 86, up from 24.
+- **The Daily read sees different trades.** 12 of its 16 are entries the 4H profile misses.
+  Together the two reads cover 36 of 86, up from 24. (The script compares against the
+  best-matching 4H setting instead of the profile and prints 11 new and 37 together.)
 - Tried and not kept, because they matched no more entries than the profile: setup on the
   Daily with entries on the 4H (12), setup and entry both on the 1H (no better than chance),
   re-entering a setup after a stop-out (24), and entering on the 1H turn before the close
