@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import pandas as pd
 
+from . import checklist
+
 
 def px(v) -> str:
     if v is None or pd.isna(v):
@@ -80,7 +82,8 @@ def describe_event(e: dict) -> str:
             f"ICC ENTRY  {sym} {e['direction'].upper()}  {when}\n"
             f"  entry {px(e['entry'])}   stop {px(e['stop'])}   target {px(e['target'])}{t2}   RR {e['rr']:.1f}\n"
             f"  indication level {px(e['indication_level'])}, correction held {px(e['correction_extreme'])}, "
-            f"{e['session']} session, daily trend {_ARROW[e['bias_trend']]}"
+            f"{e['session']} session, daily trend {_ARROW[e['bias_trend']]}\n"
+            f"  your {checklist.one_line(checklist.entry_checks(e))}"
         )
     if kind == "indication":
         if not e.get("primary", True):

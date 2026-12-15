@@ -25,6 +25,7 @@ python -m icc scan --all        # ...including indications and corrections in th
 python -m icc backtest          # replay the rules over ~2 years of hourly candles
 python -m icc validate          # walk-forward, spread, luck and news checks (~4 minutes)
 python -m icc scan --read daily  # the same, reading the ICC on the Daily instead of the 4H
+python -m icc check XAUUSD sell  # your pre-trade checklist for one market and direction
 python -m pytest                # the test suite
 ```
 
@@ -64,6 +65,38 @@ goes back about two years.
 
 Your exports, `data/my_trades.csv` and `reports/` are git-ignored: this repository is
 public and they are your account history. Only `profile.json` (settings) is committed.
+
+## Your pre-trade checklist
+
+```bash
+python -m icc check XAUUSD sell                 # right now
+python -m icc check XAUUSD sell --at "2026-11-10 04:00"   # as of a New York time
+```
+
+Three checks, from a review of your own trades:
+
+1. **Market:** not NAS100 or oil, where your record says stand aside.
+2. **Hours:** London or New York, 3am to 5pm New York time. Evening and overnight entries
+   earned much less.
+3. **1H turned your way:** the latest 1H swing break agrees with the trade. This is Sci's
+   continuation rule; on your record so far it makes only a small difference.
+
+It also shows the 4H setup in that direction (indication level, extreme, creator) and where
+price sits between the creator and the extreme. `--read daily` shows the Daily setup instead.
+
+The same checks appear in two other places: `scan` lists them for every setup that is in its
+correction, marking those where all three pass, and every entry alert ends with a line such as
+`your checks 3/3: market ok, 1H turned your way, New York hours`.
+
+The checks are a test, not a proven rule. After each new export, run
+
+```bash
+python -m experiments.checklist_review --since 2026-12-16
+```
+
+to see whether trades that pass them keep doing better than trades that do not. It prints
+totals to your terminal only. The numbers behind the checks are kept out of this public repo,
+in `reports/checklist_evidence.md` on the machine that ran the review.
 
 ## How this connects to TradingView
 
@@ -228,7 +261,8 @@ icc/engine.py          the ICC state machine (indication → correction → cont
 icc/data.py            candles (Yahoo Finance or CSV), timeframe building
 icc/trades.py          TradingView Paper Trading exports → trades
 icc/learn.py           tuning the rules to your trades
-icc/cli.py             scan, backtest, paper, import-trades, learn
+icc/checklist.py       your pre-trade checklist (market, hours, 1H turned)
+icc/cli.py             scan, check, backtest, paper, validate, import-trades, learn
 pine/ICC_Alerts.pine   TradingView indicator with alerts
 tests/                 synthetic-data tests, including a no-lookahead check
 ```
