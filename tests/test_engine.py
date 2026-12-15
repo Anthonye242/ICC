@@ -188,6 +188,8 @@ def test_breakeven_only_applies_after_the_extreme_bar_and_preserves_risk(sell):
     Config(trigger="structure", confirm_pullback=True, min_rr=0),
     Config(trigger="either", bias_filter="aligned", require_depth=True, london_ny_only=True,
            tp_mode="rr", tp_rr=5.4, breakeven_at_extreme=True, min_rr=0),
+    # the Daily read: setup on the 1D, entries on the 1H
+    Config(setup_tf="1D", setup_swing=2, entry_swing=2, trigger="structure", min_retrace=0.25, min_rr=0),
 ])
 def test_optional_rules_do_not_revise_earlier_events(cfg):
     df = random_walk()

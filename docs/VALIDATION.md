@@ -129,3 +129,35 @@ What this says overall: changing settings and adding filters has now been tried 
 (re-tuning, news, a forecast model, rule options from the rulebook) and none has produced an
 edge that survives unseen data. The current profile coincides with about a quarter of the
 trader's swing entries, so most of what the trader does is not in these rules yet.
+
+## 6. The entries the agent misses: a second read on the Daily
+
+The 4H read fires within 12 hours of 24 of the trader's 86 swing entries. The other 62 were
+looked at for what the engine saw at the moment of each entry, and other ways of reading the
+ICC were scored the same way (`python -m experiments.match_reads`; it needs the private trade
+export, and prints totals only).
+
+| Read (entries on the 1H) | Trader's entries matched, best setting | Expected by chance |
+|---|---:|---:|
+| Setup on the 4H | 26 of 86 (the profile: 24) | about 16 |
+| Setup on the Daily | 16 of 86 | about 6 |
+
+"By chance" slides each market's signals by whole weeks and takes the best setting again, so
+choosing the best of the grid is allowed for. Both reads are clearly above it.
+
+- **The Daily read sees different trades.** 12 of its 16 are entries the 4H read misses.
+  Together the two reads cover 36 of 86, up from 24.
+- Tried and not kept, because they matched no more entries than the profile: setup on the
+  Daily with entries on the 4H (12), setup and entry both on the 1H (no better than chance),
+  re-entering a setup after a stop-out (24), and entering on the 1H turn before the close
+  back through the indication level (23).
+- **It is a better mirror, not a proven edge.** Daily setup with the profile's 5.4R target,
+  six markets, after spread: +0.04R per trade over 259 trades (range -0.24 to +0.33), and
+  -0.24R over the 65 trades since April 2026. Across the 36 settings tried, 13 were net
+  positive. That is the same break-even picture as the 4H read.
+- About half of the trader's swing entries still have no signal from either read nearby.
+
+What was done with it: the Daily read was added beside the 4H read (`--read daily`,
+`profile.daily.json`). It alerts with a `[Daily setup]` label and paper-trades in its own
+ledger from 15 December 2026, so the forward record will show whether it earns anything.
+The 4H read, its ledger and its alerts are unchanged.

@@ -158,7 +158,10 @@ Each is a stricter reading of a passage above. None improved results on unseen d
 
 ## What is not in here yet
 
-- Reading the ICC on the daily chart and entering from the 4H (Sci's "Daily & 4H combo").
-  The agent reads the setup on the 4H and uses the daily only as context.
+- Sci's "Daily & 4H combo" exactly as taught: ICC on the daily chart, entry from the 4H.
+  What the agent has instead is a second read with the setup on the Daily and the entry from
+  the 1H (`--read daily`, settings in `profile.daily.json`). The 1H entry was kept because
+  it coincides with more of the trader's own entries than a 4H entry does (16 against 12 of
+  86). The two reads run side by side and never share a trade or a ledger.
 - Risk per trade and position sizing. Sci has a separate video on risk management that was
   not read for this pass.

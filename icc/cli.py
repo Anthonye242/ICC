@@ -13,23 +13,44 @@ from .config import DEFAULT_WATCHLIST, Config, resolve
 from .data import get_candles
 
 PAPER_FILE = Path("data/paper.json")
+# A "read" is one way of reading the ICC: which timeframe holds the setup. Each has its own
+# settings file, its own paper ledger and, apart from the first, a label on its alerts.
+READS = {
+    "4h": (Path("profile.json"), PAPER_FILE, ""),
+    "daily": (Path("profile.daily.json"), Path("data/paper.daily.json"), "Daily setup"),
+}
 ALERT_TYPES = ("entry", "indication", "correction", "invalid", "exit")
 
 
-def _run_all(symbols: list[str], cfg: Config, refresh: bool) -> list[engine.Result]:
+def _read(a) -> tuple[Config, Path, str]:
+    """Settings, paper ledger and alert label for the read chosen with --read."""
+    profile, ledger, label = READS[getattr(a, "read", "4h")]
+    if label and not profile.exists():
+        raise SystemExit(f"{profile} is missing, so the {label.lower()} read has no settings.")
+    return Config.load(profile), ledger, label
+
+
+def _run_all(symbols: list[str], cfg: Config, refresh: bool, label: str = "") -> list[engine.Result]:
     out = []
     for name in symbols:
         inst = resolve(name)
         try:
-            out.append(engine.run(get_candles(inst, cfg.entry_tf, refresh=refresh), inst, cfg))
+            res = engine.run(get_candles(inst, cfg.entry_tf, refresh=refresh), inst, cfg)
         except Exception as e:  # one bad feed should not stop the rest of the watchlist
             print(f"{name}: could not load candles ({e})", file=sys.stderr)
+            continue
+        if label:
+            for e in res.events:
+                e["read"] = label
+        out.append(res)
     return out
 
 
 def cmd_scan(a) -> int:
-    cfg = Config.load()
-    results = _run_all(a.symbols or DEFAULT_WATCHLIST, cfg, not a.offline)
+    cfg, _, label = _read(a)
+    results = _run_all(a.symbols or DEFAULT_WATCHLIST, cfg, not a.offline, label)
+    if label:
+        print(f"{label}: ICC read on the {cfg.setup_tf} chart, entries on the {cfg.entry_tf}\n")
     cutoff = pd.Timestamp.now(tz="UTC") - pd.Timedelta(hours=a.hours)
     wanted = ALERT_TYPES if a.all else ("entry", "exit")
     recent = sorted(
@@ -51,7 +72,7 @@ def cmd_scan(a) -> int:
 
 
 def cmd_backtest(a) -> int:
-    cfg = Config.load()
+    cfg, _, _ = _read(a)
     results = _run_all(a.symbols or DEFAULT_WATCHLIST, cfg, not a.offline)
     since = pd.Timestamp(a.since, tz="UTC") if a.since else None
     everything = []
@@ -71,13 +92,14 @@ def cmd_backtest(a) -> int:
 
 
 def cmd_paper(a) -> int:
-    cfg = Config.load()
-    if a.reset or not PAPER_FILE.exists():
-        PAPER_FILE.parent.mkdir(parents=True, exist_ok=True)
+    cfg, ledger, label = _read(a)
+    if a.reset or not ledger.exists():
+        ledger.parent.mkdir(parents=True, exist_ok=True)
         start = pd.Timestamp(a.since, tz="UTC") if a.since else pd.Timestamp.now(tz="UTC")
-        PAPER_FILE.write_text(json.dumps({"started": start.isoformat(), "equity": a.equity, "risk_pct": a.risk}))
-        print(f"Paper account opened at {start:%d %b %Y %H:%M} UTC with {a.equity:,.0f}, risking {a.risk}% per trade.\n")
-    book = json.loads(PAPER_FILE.read_text())
+        ledger.write_text(json.dumps({"started": start.isoformat(), "equity": a.equity, "risk_pct": a.risk}))
+        name = f"Paper account ({label.lower()})" if label else "Paper account"
+        print(f"{name} opened at {start:%d %b %Y %H:%M} UTC with {a.equity:,.0f}, risking {a.risk}% per trade.\n")
+    book = json.loads(ledger.read_text())
     start = pd.Timestamp(book["started"])
     results = _run_all(a.symbols or DEFAULT_WATCHLIST, cfg, not a.offline)
     mine = sorted((t for r in results for t in r.trades if t["time"] >= start), key=lambda t: t["time"])
@@ -173,9 +195,12 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="icc", description="ICC (Indication, Correction, Continuation) trading agent")
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    def common(sp):
+    def common(sp, reads=True):
         sp.add_argument("symbols", nargs="*", help=f"default: {' '.join(DEFAULT_WATCHLIST)}")
         sp.add_argument("--offline", action="store_true", help="use cached candles, do not download")
+        if reads:
+            sp.add_argument("--read", choices=list(READS), default="4h",
+                            help="which ICC read to use: the 4H setup (default) or the Daily setup")
 
     s = sub.add_parser("scan", help="where every market stands right now, and fresh entries")
     common(s)
@@ -199,7 +224,7 @@ def main(argv: list[str] | None = None) -> int:
     s.set_defaults(fn=cmd_paper)
 
     s = sub.add_parser("validate", help="walk-forward, bootstrap, spread and news checks of the current settings")
-    common(s)
+    common(s, reads=False)
     s.add_argument("--train-days", type=int, default=365)
     s.add_argument("--test-days", type=int, default=90)
     s.add_argument("--news-hours", type=float, default=2.0, help="window either side of a release")

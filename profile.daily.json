@@ -1,0 +1,33 @@
+{
+  "config": {
+    "bias_tf": "1D",
+    "setup_tf": "1D",
+    "entry_tf": "1H",
+    "bias_swing": 3,
+    "setup_swing": 2,
+    "entry_swing": 2,
+    "break_mode": "wick",
+    "min_retrace": 0.25,
+    "min_pullback_atr": 1.0,
+    "min_correction_bars": 2,
+    "trigger": "structure",
+    "stop_mode": "correction",
+    "stop_buffer_atr": 0.1,
+    "tp_mode": "rr",
+    "tp_rr": 5.4,
+    "min_rr": 2.0,
+    "reentries": 0,
+    "bias_filter": "off",
+    "max_setup_bars": 240,
+    "atr_len": 14
+  },
+  "learned_from": {
+    "trades": 86,
+    "matched": 16,
+    "matched_not_by_4h_read": 12,
+    "expected_by_chance": 5.6,
+    "tolerance_hours": 12.0,
+    "min_hold_hours": 12.0,
+    "note": "ICC read on the Daily, entered from the 1H. Chosen for coinciding with the trader's entries, not for profit."
+  }
+}

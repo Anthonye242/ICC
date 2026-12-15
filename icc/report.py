@@ -70,6 +70,8 @@ def describe_state(st: dict) -> str:
 
 
 def describe_event(e: dict) -> str:
+    if e.get("read"):  # an event from a second read (for example the Daily setup) says so up front
+        return f"[{e['read']}] " + describe_event({k: v for k, v in e.items() if k != "read"})
     when = f"{e['time']:%a %d %b %H:%M} UTC"
     sym, kind = e["symbol"], e["type"]
     if kind == "entry":

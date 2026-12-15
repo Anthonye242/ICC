@@ -24,6 +24,7 @@ python -m icc scan              # where each market stands right now
 python -m icc scan --all        # ...including indications and corrections in the last 24h
 python -m icc backtest          # replay the rules over ~2 years of hourly candles
 python -m icc validate          # walk-forward, spread, luck and news checks (~4 minutes)
+python -m icc scan --read daily  # the same, reading the ICC on the Daily instead of the 4H
 python -m pytest                # the test suite
 ```
 
@@ -153,7 +154,8 @@ An alert follows the timeframe of the chart it was created on, so create one per
 you want alerts from. The tuned settings were learned from 1H entries on 4H setups; on
 other timeframes the same settings are applied but have not been tested against your
 trades. Daily setups use swings of at most 3 bars a side and weekly or longer at most 2.
-The Python agent (scan, paper ledger, hourly job) still works on 4H / 1H only.
+The Python agent (scan, paper ledger, hourly job) reads 4H setups with 1H entries, and since
+December 2026 also Daily setups with 1H entries as a second read (`--read daily`, below).
 
 **From this repo.** `python -m icc scan --notify` sends new events to Telegram
 (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`) and/or Discord (`DISCORD_WEBHOOK_URL`), each
@@ -165,7 +167,16 @@ on GitHub once you switch it on (instructions at the top of that file).
 ```bash
 python -m icc paper --equity 10000 --risk 1   # opens the ledger now; rerun any time to update
 python -m icc paper --reset --since 2026-11-01
+python -m icc paper --read daily              # the Daily read's own ledger
 ```
+
+**Two reads.** The agent reads the ICC twice: on the 4H (settings in `profile.json`) and on the
+Daily (`profile.daily.json`), both entered from the 1H. `scan`, `backtest` and `paper` take
+`--read daily`; without it they use the 4H read exactly as before. Each read has its own
+paper ledger (`data/paper.json`, `data/paper.daily.json`), and alerts from the Daily read
+start with `[Daily setup]`. The Daily read was added because it fires near 12 of the
+trader's swing entries that the 4H read misses ([docs/VALIDATION.md](docs/VALIDATION.md),
+section 6). It has not been shown to be profitable; the separate ledger is there to find out.
 
 The ledger lists every trade the agent has taken since the start date with its result
 in R and in money at a fixed risk per trade. Because the engine never uses a candle
