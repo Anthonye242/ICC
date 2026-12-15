@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import engine, notify, report, trades as trades_mod
+from . import checklist, engine, notify, report, trades as trades_mod
 from .config import DEFAULT_WATCHLIST, Config, resolve
 from .data import get_candles
 
@@ -58,6 +58,15 @@ def cmd_scan(a) -> int:
         key=lambda e: e["time"],
     )
     print("\n\n".join(report.describe_state(r.state) for r in results))
+    flags = []
+    for r in results:
+        s = r.state["setup"]
+        if s and s["phase"] == "correction":
+            c = checklist.checks(r.state, s["direction"], cfg.entry_tf)
+            star = "  <-- all three pass" if c["passed"] == 3 else ""
+            flags.append(f"{r.symbol:<7} {s['direction']:<4} {checklist.one_line(c)}{star}")
+    print("\n--- your checklist on setups in their correction ---")
+    print("\n".join(flags) or "no setup is in its correction")
     print(f"\n--- events in the last {a.hours:g} hours ---")
     print("\n".join(report.describe_event(e) for e in recent) or "none")
     if a.notify:
@@ -68,6 +77,21 @@ def cmd_scan(a) -> int:
         for e in fresh:
             notify.send(report.describe_event(e))
         print(f"\nsent {len(fresh)} new alert(s) to {', '.join(notify.channels())}")
+    return 0
+
+
+def cmd_check(a) -> int:
+    cfg, _, _ = _read(a)
+    inst = resolve(a.symbol)
+    df = get_candles(inst, cfg.entry_tf, refresh=not a.offline)
+    now = pd.Timestamp(a.at, tz="America/New_York").tz_convert("UTC") if a.at else pd.Timestamp.now(tz="UTC")
+    step = pd.Timedelta(hours=1) if cfg.entry_tf == "1H" else df.index[1] - df.index[0]
+    df = df[df.index + step <= now]  # only candles closed by then
+    if df.empty:
+        print(f"No closed {cfg.entry_tf} candles for {inst.name} before {now}.", file=sys.stderr)
+        return 1
+    state = engine.run(df, inst, cfg, now=now).state
+    print(checklist.describe(checklist.checks(state, a.direction, cfg.entry_tf, when=now), cfg.setup_tf))
     return 0
 
 
@@ -208,6 +232,14 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--all", action="store_true", help="also list indications, corrections and dead setups")
     s.add_argument("--notify", action="store_true", help="send new events to Telegram / Discord")
     s.set_defaults(fn=cmd_scan)
+
+    s = sub.add_parser("check", help="your pre-trade checklist for one market and direction")
+    s.add_argument("symbol")
+    s.add_argument("direction", choices=["buy", "sell"])
+    s.add_argument("--offline", action="store_true", help="use cached candles, do not download")
+    s.add_argument("--read", choices=list(READS), default="4h", help="which setup timeframe to show: 4H (default) or Daily")
+    s.add_argument("--at", help="check as of this New York time instead of now, e.g. '2026-11-10 04:00'")
+    s.set_defaults(fn=cmd_check)
 
     s = sub.add_parser("backtest", help="replay the rules over history")
     common(s)
