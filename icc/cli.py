@@ -107,6 +107,30 @@ def cmd_record(a) -> int:
     return 0
 
 
+def cmd_orders(a) -> int:
+    """What the agent wants placed on its paper account right now, as JSON. Places nothing."""
+    from . import orders
+
+    now = pd.Timestamp(a.now, tz="UTC") if a.now else pd.Timestamp.now(tz="UTC")
+    todo = []
+    for name in a.reads:
+        profile, _, _ = READS[name]
+        todo += orders.pending(name, _run_all(a.symbols or DEFAULT_WATCHLIST, Config.load(profile), not a.offline),
+                               now, a.within)
+    prices = dict(x.upper().split("=") for x in a.price)
+    out = []
+    for p in todo:
+        if p["market"] not in prices:
+            out.append(p)
+            continue
+        inst, per_point = resolve(p["market"]), 1.0
+        if p["market"].endswith("JPY"):  # profit is in yen: convert at the latest USDJPY close
+            per_point = 1.0 / float(get_candles(resolve("USDJPY"), "1H", refresh=not a.offline)["close"].iloc[-1])
+        out.append(orders.ticket(p, float(prices[p["market"]]), inst.kind, per_point, a.risk))
+    print(json.dumps({"now": now.isoformat(), "entries": out}, indent=2))
+    return 0
+
+
 def cmd_check(a) -> int:
     cfg, _, _ = _read(a)
     inst = resolve(a.symbol)
@@ -277,6 +301,16 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--dir", default="record", help="folder holding events.jsonl and runs.jsonl")
     s.add_argument("--since", help="record events from this UTC date on (default: when each read's paper ledger began)")
     s.set_defaults(fn=cmd_record)
+
+    s = sub.add_parser("orders", help="the agent's fresh entries as paper-account order tickets (prints only, places nothing)")
+    common(s, reads=False)
+    s.add_argument("--reads", nargs="+", choices=list(READS), default=["4h", "daily"], help="which reads trade")
+    s.add_argument("--within", type=float, default=70, help="minutes after the candle close an entry stays actionable")
+    s.add_argument("--price", action="append", default=[], metavar="MARKET=PRICE",
+                   help="the paper feed's current price; with it the ticket (quantity, stop, target) is worked out")
+    s.add_argument("--risk", type=float, default=1000.0, help="US dollars risked per trade")
+    s.add_argument("--now", help="pretend it is this UTC time (for testing)")
+    s.set_defaults(fn=cmd_orders)
 
     s = sub.add_parser("check", help="your pre-trade checklist for one market and direction")
     s.add_argument("symbol")

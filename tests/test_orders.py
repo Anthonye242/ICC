@@ -1,0 +1,54 @@
+import json
+from types import SimpleNamespace
+
+import pandas as pd
+import pytest
+
+from icc import cli, orders
+
+T = pd.Timestamp("2026-01-05T10:00Z")
+BUY = {"time": T, "symbol": "XAUUSD", "type": "entry", "direction": "buy", "entry": 4000.0, "stop": 3920.0,
+       "target": 4432.0, "rr": 5.4}
+
+
+def res(*events):
+    return SimpleNamespace(symbol="XAUUSD", events=list(events))
+
+
+def test_only_entries_from_the_last_hour_or_so_are_actionable():
+    exit_ = {**BUY, "type": "exit"}
+    assert orders.pending("4h", [res(BUY, exit_)], T + pd.Timedelta(minutes=6))[0]["symbol"] == "FXPRO:XAUUSD"
+    assert orders.pending("4h", [res(BUY)], T + pd.Timedelta(minutes=71)) == []   # too old: not chased
+    assert orders.pending("4h", [res(BUY)], T - pd.Timedelta(minutes=1)) == []
+
+
+def test_stop_and_target_keep_their_proportion_on_a_feed_with_different_prices():
+    (p,) = orders.pending("4h", [res(BUY)], T + pd.Timedelta(minutes=6))
+    t = orders.ticket(p, price=3900.0)  # the paper feed trades 2.5% below the agent's candles
+    assert (t["stop_loss"], t["take_profit"]) == (3822.0, 4321.2)  # 2% below, 10.8% above
+    assert t["quantity"] == 12 and t["risk_usd"] == 936.0           # 1000 / 78 a unit, rounded down
+    assert t["side"] == "buy" and t["type"] == "market"
+
+
+def test_sells_yen_pairs_and_crypto_are_sized_in_their_own_units():
+    sell = {**BUY, "symbol": "GBPJPY", "direction": "sell", "entry": 200.0, "stop": 201.0, "target": 194.6}
+    (p,) = orders.pending("daily", [SimpleNamespace(symbol="GBPJPY", events=[sell])], T)
+    t = orders.ticket(p, price=200.0, kind="fx", usd_per_point=1 / 150)
+    assert (t["stop_loss"], t["take_profit"], t["quantity"]) == (201.0, 194.6, 150000)
+    btc = orders.ticket({**p, "side": "buy", "stop_ratio": 0.97, "target_ratio": 1.1}, 100000.0, kind="crypto")
+    assert btc["quantity"] == 0.33 and btc["risk_usd"] == pytest.approx(990.0)
+
+
+def test_a_ticket_that_makes_no_sense_is_skipped_not_sent():
+    (p,) = orders.pending("4h", [res(BUY)], T)
+    assert "skip" in orders.ticket({**p, "stop_ratio": 1.01}, 3900.0)
+    assert "skip" in orders.ticket(p, 3900.0, risk_usd=10.0)  # less than one unit
+
+
+def test_the_command_prints_tickets_and_places_nothing(monkeypatch, capsys):
+    monkeypatch.setattr(cli, "_run_all", lambda symbols, cfg, refresh, label="": [res(BUY)])
+    cli.main(["orders", "--offline", "--reads", "4h", "--now", "2026-01-05T10:06", "--price", "XAUUSD=3900"])
+    (t,) = json.loads(capsys.readouterr().out)["entries"]
+    assert (t["read"], t["quantity"], t["stop_loss"]) == ("4h", 12, 3822.0)
+    cli.main(["orders", "--offline", "--reads", "4h", "--now", "2026-01-05T10:06"])
+    assert "quantity" not in json.loads(capsys.readouterr().out)["entries"][0]  # no price yet: no ticket

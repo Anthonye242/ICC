@@ -26,4 +26,7 @@ Read `docs/ICC_RULEBOOK.md` before changing any trading logic.
 - **Keep the `alert()` message formats.** People have alerts set up on them.
 - **Never commit account data.** `data/tradingview/`, `data/my_trades.csv` and `reports/` hold
   the owner's trading history and are git-ignored. Do not add, print or quote them.
-- No live order placement anywhere in this repo.
+- No live order placement anywhere in this repo. `python -m icc orders` only prints the
+  tickets the agent wants; a Claude session places them through the TradingView connection on
+  a Paper Trading account kept for the agent (virtual money), never on the owner's own account
+  and never on a live one.

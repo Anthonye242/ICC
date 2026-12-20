@@ -300,7 +300,8 @@ icc/learn.py           tuning the rules to your trades
 icc/checklist.py       your pre-trade checklist (market, hours, 1H turned)
 icc/review.py          your own trades against the checklist and your habits
 icc/forward.py         the permanent hourly record of what each read saw
-icc/cli.py             scan, check, review, record, backtest, paper, validate, import-trades, learn
+icc/orders.py          the agent's fresh entries as paper-account order tickets (prints only)
+icc/cli.py             scan, check, review, record, orders, backtest, paper, validate, import-trades, learn
 pine/ICC_Alerts.pine   TradingView indicator with alerts
 tests/                 synthetic-data tests, including a no-lookahead check
 ```
