@@ -171,3 +171,43 @@ def test_trade_history_gives_every_trade_and_the_other_exports_add_the_stops(tmp
     assert yen["risk_pct"] == pytest.approx(100 * 2.5 * (1.2 / 1.21) / 109997.5, rel=1e-3)
     assert (gold["entry_type"], gold["stop"], gold["stop_final"], gold["exit_reason"]) == ("stop order", 2062.0, 2021.0, "target")
     assert still_open["exit_reason"] == "open" and pd.isna(still_open["pnl"])
+
+
+FILLS = """trade_id,order_id,time,symbol,side,quantity,price,realized_pl
+1,10,2026-01-05T09:00:00Z,OANDA:XAUUSD,buy,5,2000,-250
+2,11,2026-01-06T10:00:00Z,OANDA:XAUUSD,sell,10,2010,0
+3,12,2026-01-06T10:00:05Z,OANDA:XAUUSD,sell,10,2012,0
+4,13,2026-01-07T15:00:00Z,OANDA:XAUUSD,buy,20,2001,200
+5,14,2026-01-08T08:00:00Z,OANDA:XAUUSD,buy,3,2005,0
+"""
+
+
+def test_fill_list_from_the_tradingview_connection_becomes_round_trips(tmp_path):
+    f = tmp_path / "paper_executions.csv"
+    f.write_text(FILLS)
+    assert trades.kind_of(f) == "executions"
+    t = trades.import_files([f])
+    # the first fill closed a position opened before the list began, so it is not a trade
+    assert list(t.direction) == ["sell", "buy"]
+    short, still_open = t.iloc[0], t.iloc[1]
+    assert short.entry == 2011 and short.exit == 2001 and short.points == 10 and short.qty == 20
+    assert short.entry_time == pd.Timestamp("2026-01-06T10:00Z") and short.exit_time == pd.Timestamp("2026-01-07T15:00Z")
+    assert pd.isna(short.stop) and pd.isna(short.r)  # a fill list carries no stop orders
+    assert still_open.exit_reason == "open"
+
+
+def test_merging_counts_every_trade_once_and_closes_the_one_that_was_open(tmp_path):
+    f = tmp_path / "paper_executions.csv"
+    f.write_text(FILLS)
+    new = trades.import_files([f])
+    old = new.copy()
+    old.loc[0, ["exit_time", "exit", "exit_reason"]] = [pd.NaT, float("nan"), "open"]  # the export saw it still open
+    old.loc[0, "stop"] = 2030.0
+    old = old.iloc[:1]
+    merged = trades.merge_trades(old, new)
+    assert len(merged) == 2  # the short once, plus the later buy
+    assert merged.iloc[0].exit == 2001 and merged.iloc[0].exit_reason != "open"  # now closed
+    again = trades.merge_trades(merged, new)
+    assert len(again) == 2 and again.iloc[0].exit == 2001
+    kept = trades.merge_trades(old.assign(exit_time=pd.Timestamp("2026-01-07T15:00Z"), exit=2001.0), new)
+    assert kept.iloc[0].stop == 2030.0  # a closed trade from an export keeps its stop

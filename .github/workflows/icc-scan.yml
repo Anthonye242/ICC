@@ -19,6 +19,11 @@ jobs:
   scan:
     if: vars.ICC_ALERTS_ENABLED == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # only used to add lines to the agent-events branch (the permanent record)
+    concurrency:
+      group: icc-hourly # one run at a time, so two runs never write the record together
+      cancel-in-progress: false
     env:
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
@@ -50,6 +55,23 @@ jobs:
             python -m icc paper --read daily --offline
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
+      # What both reads saw this hour, appended to the agent-events branch and never rewritten
+      # (icc/forward.py). Agent signals only. A failure here does not stop the alerts below.
+      - name: Keep a permanent record of what both reads saw
+        continue-on-error: true
+        run: |
+          if git fetch --depth=1 origin agent-events 2>/dev/null; then
+            git worktree add -B agent-events record FETCH_HEAD
+          else
+            git worktree add --detach record
+            git -C record checkout --orphan agent-events
+            git -C record rm -rfq .
+          fi
+          python -m icc record --offline --dir record
+          cd record
+          git add events.jsonl runs.jsonl
+          git -c user.name="icc-agent" -c user.email="icc-agent@users.noreply.github.com" commit -qm "hourly record"
+          git push origin HEAD:agent-events
       - name: Remember which alerts were already sent
         if: env.TELEGRAM_BOT_TOKEN != '' || env.DISCORD_WEBHOOK_URL != ''
         uses: actions/cache@v4
@@ -57,8 +79,8 @@ jobs:
           path: data/alert_state.json
           key: icc-alert-state-${{ github.run_id }}
           restore-keys: icc-alert-state-
-      - name: Send new entries and exits
+      - name: Send new entries, exits and pullback heads-ups
         if: env.TELEGRAM_BOT_TOKEN != '' || env.DISCORD_WEBHOOK_URL != ''
         run: |
-          python -m icc scan --offline --notify --hours 6
-          python -m icc scan --read daily --offline --notify --hours 6
+          python -m icc scan --offline --notify --heads-up --hours 6
+          python -m icc scan --read daily --offline --notify --heads-up --hours 6

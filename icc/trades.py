@@ -86,6 +86,8 @@ def kind_of(path) -> str:
     cols = {_norm(c) for c in pd.read_csv(path, dtype=str, nrows=0, encoding="utf-8-sig").columns}
     if "trade number" in cols:
         return "trades"
+    if {"trade_id", "realized_pl"} <= cols:
+        return "executions"
     if {"balance before", "action"} <= cols:
         return "balance"
     if cols == {"time", "text"}:
@@ -139,6 +141,57 @@ def read_orders(path: str | Path, tz: str = "UTC") -> pd.DataFrame:
     o.loc[is_stop & o["stop"].isna(), "stop"] = o["price"]
     o.loc[~is_stop & o["limit"].isna() & o["type"].str.contains("limit|profit"), "limit"] = o["price"]
     return o.dropna(subset=["symbol", "closed"]).sort_values("closed", kind="stable").reset_index(drop=True)
+
+
+def read_executions(path: str | Path) -> pd.DataFrame:
+    """Fills of the paper account as the TradingView connection lists them (one row per fill:
+    time in UTC, symbol, side, quantity, price, realized_pl), in the shape read_orders gives.
+
+    The list has no stop or target orders, so trades built from it carry no planned risk.
+    A fill that realised profit or loss while nothing was open in the list closed a position
+    opened before the list begins; it is left out instead of being read as a new trade.
+    """
+    raw = pd.read_csv(path)
+    o = pd.DataFrame({
+        "symbol": raw["symbol"].str.strip(), "side": raw["side"].str.strip().str.lower(), "type": "market",
+        "qty": raw["quantity"].astype(float).abs(), "limit": float("nan"), "stop": float("nan"),
+        "price": raw["price"].astype(float), "fill": raw["price"].astype(float), "status": "filled",
+        "closed": pd.to_datetime(raw["time"], utc=True), "oid": raw.get("order_id", pd.Series([""] * len(raw))).astype(str),
+        "bracket": False, "pl": raw["realized_pl"].astype(float),
+    })
+    o["placed"] = o["closed"]
+    o["d"] = o["side"].map({"buy": 1, "sell": -1})
+    o = o.drop_duplicates(subset=["symbol", "closed", "side", "qty", "price"])
+    o = o.sort_values("closed", kind="stable").reset_index(drop=True)
+    keep, pos = [], {}
+    for f in o.itertuples():
+        p = pos.get(f.symbol, 0.0)
+        if abs(p) < 1e-9 and f.pl != 0:
+            keep.append(False)  # the tail of a position opened before this list
+            continue
+        pos[f.symbol] = p + f.d * f.qty
+        keep.append(True)
+    return o[keep].drop(columns="pl").reset_index(drop=True)
+
+
+def merge_trades(old: pd.DataFrame, new: pd.DataFrame, near: pd.Timedelta = pd.Timedelta(minutes=5)) -> pd.DataFrame:
+    """`old` plus the trades in `new` it does not already hold, so every trade is counted once.
+
+    Two rows are the same trade when symbol, direction and entry time (within `near`) agree.
+    The row already held is kept, since exports carry the stops and a fill list does not,
+    unless it was still open there and `new` shows it closed.
+    """
+    old, add = old.copy(), []
+    for r in new.itertuples(index=False):
+        same = old[(old["symbol"] == r.symbol) & (old["direction"] == r.direction)
+                   & ((old["entry_time"] - r.entry_time).abs() <= near)]
+        if same.empty:
+            add.append(r._asdict())
+        elif pd.isna(old.loc[same.index[0], "exit_time"]) and pd.notna(r.exit_time):
+            old = old.drop(index=same.index[0])
+            add.append(r._asdict())
+    out = pd.concat([old, pd.DataFrame(add, columns=old.columns)], ignore_index=True) if add else old
+    return out.sort_values("entry_time", kind="stable").reset_index(drop=True)
 
 
 def build_trades(orders: pd.DataFrame) -> pd.DataFrame:
@@ -451,15 +504,28 @@ def import_files(paths: list[str | Path], tz: str = "UTC") -> pd.DataFrame:
         p = Path(p)
         for f in sorted(p.glob("*.csv")) if p.is_dir() else [p]:
             found.setdefault(kind_of(f), f)
+    base = _from_exports(found, paths, tz) if {"trades", "orders"} & set(found) else None
+    if "executions" not in found:
+        if base is None:
+            raise ValueError(_NO_EXPORT + ", ".join(str(p) for p in paths)
+                             + "\n  In TradingView: Trading Panel -> account menu -> Export data.")
+        return base
+    # the fill list read through the TradingView connection: newer trades the exports lack
+    fills = build_trades(read_executions(found["executions"]))
+    return fills if base is None else merge_trades(base, fills)
+
+
+_NO_EXPORT = "No Trade history or Order history export found among: "
+
+
+def _from_exports(found: dict[str, Path], paths, tz: str) -> pd.DataFrame:
     orders = read_orders(found["orders"], tz) if "orders" in found else None
     activity = read_activity(found["activity"], tz) if "activity" in found else None
     if "trades" in found:  # the most complete source: every trade with both times
         return build_from_trade_history(read_trade_history(found["trades"], tz), orders, activity)
     if orders is None:
-        raise ValueError(
-            "No Trade history or Order history export found among: " + ", ".join(str(p) for p in paths)
-            + "\n  In TradingView: Trading Panel -> account menu -> Export data."
-        )
+        raise ValueError(_NO_EXPORT + ", ".join(str(p) for p in paths)
+                         + "\n  In TradingView: Trading Panel -> account menu -> Export data.")
     if "balance" not in found:
         return build_trades(orders)
     return build_from_balance(orders, read_balance(found["balance"], tz), activity)
