@@ -162,3 +162,27 @@ What was done with it: the Daily read was added beside the 4H read (`--read dail
 `profile.daily.json`). It alerts with a `[Daily setup]` label and paper-trades in its own
 ledger from 15 December 2026, so the forward record will show whether it earns anything.
 The 4H read, its ledger and its alerts are unchanged.
+
+## 7. Moves inside the trend: a 1H read sees them, and has no edge of its own
+
+Inside a 4H trend price still swings: pullback legs against it, then turns back with it. A
+read with the setup on the 1H (`profile.1h.json`, `--read 1h`) follows those swings.
+
+- **It fires where the trader acts.** Its entries land within 4 hours of 24 of the trader's
+  158 entries, against about 14 expected by chance (at most 19, 95% of the time), using the
+  same slide-by-whole-weeks baseline as section 6. The 4H read manages 6 at that distance
+  (about 3 by chance). Three settings were tried (1H swings of 3 and 5, and a 2H setup); all
+  three were above their chance level.
+- **Its own entries do not make money.** Measured as the move in the trade's direction over
+  the next 6, 24 and 72 hours, in 4H candle ranges, its 1,697 entries average about zero
+  (-0.09 after 24 hours, range -0.19 to +0.01). Entries with the 4H trend were slightly
+  negative over the first day (-0.15, range -0.27 to -0.03); entries against it were flat.
+
+What was done with it: the 1H read was added as a heads-up only. Its entries say whether
+they go with the 4H trend ("the pullback looks finished") or against it ("a pullback move,
+smaller and faster"). It is written to the permanent record from the day that starts, and
+it is not paper-traded and not in the hourly summary.
+
+From here on, results are measured on the permanent record (`icc/forward.py`, the
+`agent-events` branch), because the held-back months were used in section 5 and the paper
+ledgers are replays that can change when candles are revised.

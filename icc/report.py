@@ -74,6 +74,15 @@ def describe_state(st: dict) -> str:
 def describe_event(e: dict) -> str:
     if e.get("read"):  # an event from a second read (for example the Daily setup) says so up front
         return f"[{e['read']}] " + describe_event({k: v for k, v in e.items() if k != "read"})
+    if e.get("bias_tf"):  # a read measured against a trend other than the Daily: say where the entry sits in it
+        tf, plain = e["bias_tf"], describe_event({k: v for k, v in e.items() if k != "bias_tf"})
+        if e["type"] != "entry":
+            return plain
+        d, trend = (1 if e["direction"] == "buy" else -1), e["bias_trend"]
+        where = (f"with the {tf} {_ARROW[trend]}trend: the pullback looks finished" if trend == d
+                 else f"against the {tf} {_ARROW[trend]}trend: a pullback move, smaller and faster" if trend == -d
+                 else f"the {tf} trend is unclear")
+        return plain.replace(f"daily trend {_ARROW[trend]}", f"{tf} trend {_ARROW[trend]}") + f"\n  {where}"
     when = f"{e['time']:%a %d %b %H:%M} UTC"
     sym, kind = e["symbol"], e["type"]
     if kind == "entry":

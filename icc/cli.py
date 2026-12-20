@@ -18,6 +18,8 @@ PAPER_FILE = Path("data/paper.json")
 READS = {
     "4h": (Path("profile.json"), PAPER_FILE, ""),
     "daily": (Path("profile.daily.json"), Path("data/paper.daily.json"), "Daily setup"),
+    # The moves inside a 4H trend: a heads-up to look at the chart, not a read the agent trades.
+    "1h": (Path("profile.1h.json"), Path("data/paper.1h.json"), "1H setup"),
 }
 ALERT_TYPES = ("entry", "indication", "correction", "invalid", "exit")
 
@@ -42,6 +44,8 @@ def _run_all(symbols: list[str], cfg: Config, refresh: bool, label: str = "") ->
         if label:
             for e in res.events:
                 e["read"] = label
+                if cfg.bias_tf != "1D":  # say which bigger trend the entry is measured against
+                    e["bias_tf"] = cfg.bias_tf
         out.append(res)
     return out
 
@@ -52,7 +56,7 @@ def cmd_scan(a) -> int:
     if label:
         print(f"{label}: ICC read on the {cfg.setup_tf} chart, entries on the {cfg.entry_tf}\n")
     cutoff = pd.Timestamp.now(tz="UTC") - pd.Timedelta(hours=a.hours)
-    wanted = ALERT_TYPES if a.all else ("entry", "exit")
+    wanted = ALERT_TYPES if a.all else ("entry", "exit", "correction") if a.heads_up else ("entry", "exit")
     recent = sorted(
         (e for r in results for e in r.events if e["time"] >= cutoff and e["type"] in wanted),
         key=lambda e: e["time"],
@@ -73,10 +77,57 @@ def cmd_scan(a) -> int:
         if not notify.channels():
             print("\n--notify given but no channel is configured (see README: Alerts).", file=sys.stderr)
             return 1
-        fresh = notify.unseen(recent)
+        fresh, sent = notify.unseen(recent), []
         for e in fresh:
-            notify.send(report.describe_event(e))
-        print(f"\nsent {len(fresh)} new alert(s) to {', '.join(notify.channels())}")
+            if notify.send(report.describe_event(e)):  # marked only once a channel took it
+                notify.mark_sent([e])
+                sent.append(e)
+        print(f"\nsent {len(sent)} new alert(s) to {', '.join(notify.channels())}")
+        if len(sent) < len(fresh):
+            print(f"{len(fresh) - len(sent)} alert(s) could not be sent and will be tried again next run", file=sys.stderr)
+    return 0
+
+
+def cmd_record(a) -> int:
+    """Append what every read sees right now to the permanent record."""
+    from . import forward
+
+    reads, now = {}, pd.Timestamp.now(tz="UTC")
+    for name, (profile, ledger, _) in READS.items():
+        if not profile.exists():
+            continue
+        cfg = Config.load(profile)
+        # each read's record begins when its paper ledger began; a read without one begins now
+        since = (pd.Timestamp(a.since, tz="UTC") if a.since
+                 else pd.Timestamp(json.loads(ledger.read_text())["started"]) if ledger.exists() else now)
+        reads[name] = (cfg, _run_all(a.symbols or DEFAULT_WATCHLIST, cfg, not a.offline), since)
+    c = forward.append(reads, now, Path(a.dir))
+    print(f"record: {c['new']} new event(s), {c['late']} of them found late, {c['revised']} revised, "
+          f"{c['vanished']} no longer in the replay  ->  {a.dir}/events.jsonl")
+    return 0
+
+
+def cmd_orders(a) -> int:
+    """What the agent wants placed on its paper account right now, as JSON. Places nothing."""
+    from . import orders
+
+    now = pd.Timestamp(a.now, tz="UTC") if a.now else pd.Timestamp.now(tz="UTC")
+    todo = []
+    for name in a.reads:
+        profile, _, _ = READS[name]
+        todo += orders.pending(name, _run_all(a.symbols or DEFAULT_WATCHLIST, Config.load(profile), not a.offline),
+                               now, a.within)
+    prices = dict(x.upper().split("=") for x in a.price)
+    out = []
+    for p in todo:
+        if p["market"] not in prices:
+            out.append(p)
+            continue
+        inst, per_point = resolve(p["market"]), 1.0
+        if p["market"].endswith("JPY"):  # profit is in yen: convert at the latest USDJPY close
+            per_point = 1.0 / float(get_candles(resolve("USDJPY"), "1H", refresh=not a.offline)["close"].iloc[-1])
+        out.append(orders.ticket(p, float(prices[p["market"]]), inst.kind, per_point, a.risk))
+    print(json.dumps({"now": now.isoformat(), "entries": out}, indent=2))
     return 0
 
 
@@ -195,7 +246,16 @@ def cmd_import(a) -> int:
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(a.out, index=False)
     print(trades_mod.summarize(df))
-    print(f"\nsaved {len(df)} trades to {a.out}; next: python -m icc learn")
+    print(f"\nsaved {len(df)} trades to {a.out}; next: python -m icc review")
+    return 0
+
+
+def cmd_review(a) -> int:
+    from . import review as review_mod
+
+    cfg = Config.load()
+    t = review_mod.closed_since(trades_mod.load_trades(a.trades), a.since)
+    print(review_mod.report(review_mod.score(t, cfg, refresh=not a.offline), cfg, a.since))
     return 0
 
 
@@ -224,20 +284,39 @@ def main(argv: list[str] | None = None) -> int:
         sp.add_argument("--offline", action="store_true", help="use cached candles, do not download")
         if reads:
             sp.add_argument("--read", choices=list(READS), default="4h",
-                            help="which ICC read to use: the 4H setup (default) or the Daily setup")
+                            help="which ICC read to use: the 4H setup (default), the Daily setup, or the 1H setup "
+                                 "(moves inside the 4H trend; a heads-up only)")
 
     s = sub.add_parser("scan", help="where every market stands right now, and fresh entries")
     common(s)
     s.add_argument("--hours", type=float, default=24, help="how far back to list events")
     s.add_argument("--all", action="store_true", help="also list indications, corrections and dead setups")
     s.add_argument("--notify", action="store_true", help="send new events to Telegram / Discord")
+    s.add_argument("--heads-up", action="store_true",
+                   help="also list (and send) the moment a setup starts its pullback, before any entry")
     s.set_defaults(fn=cmd_scan)
+
+    s = sub.add_parser("record", help="append what every read sees now to a permanent record (the hourly job runs this)")
+    common(s, reads=False)
+    s.add_argument("--dir", default="record", help="folder holding events.jsonl and runs.jsonl")
+    s.add_argument("--since", help="record events from this UTC date on (default: when each read's paper ledger began)")
+    s.set_defaults(fn=cmd_record)
+
+    s = sub.add_parser("orders", help="the agent's fresh entries as paper-account order tickets (prints only, places nothing)")
+    common(s, reads=False)
+    s.add_argument("--reads", nargs="+", choices=list(READS), default=["4h", "daily"], help="which reads trade")
+    s.add_argument("--within", type=float, default=70, help="minutes after the candle close an entry stays actionable")
+    s.add_argument("--price", action="append", default=[], metavar="MARKET=PRICE",
+                   help="the paper feed's current price; with it the ticket (quantity, stop, target) is worked out")
+    s.add_argument("--risk", type=float, default=1000.0, help="US dollars risked per trade")
+    s.add_argument("--now", help="pretend it is this UTC time (for testing)")
+    s.set_defaults(fn=cmd_orders)
 
     s = sub.add_parser("check", help="your pre-trade checklist for one market and direction")
     s.add_argument("symbol")
     s.add_argument("direction", choices=["buy", "sell"])
     s.add_argument("--offline", action="store_true", help="use cached candles, do not download")
-    s.add_argument("--read", choices=list(READS), default="4h", help="which setup timeframe to show: 4H (default) or Daily")
+    s.add_argument("--read", choices=list(READS), default="4h", help="which setup timeframe to show: 4H (default), Daily or 1H")
     s.add_argument("--at", help="check as of this New York time instead of now, e.g. '2026-11-10 04:00'")
     s.set_defaults(fn=cmd_check)
 
@@ -262,11 +341,17 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--news-hours", type=float, default=2.0, help="window either side of a release")
     s.set_defaults(fn=cmd_validate)
 
-    s = sub.add_parser("import-trades", help="read TradingView Paper Trading exports (order history, balance history, activity log)")
+    s = sub.add_parser("import-trades", help="read TradingView Paper Trading exports (order history, balance history, activity log, fill list)")
     s.add_argument("files", nargs="+", help="the exported CSVs, or a folder holding them")
     s.add_argument("--tz", default="America/New_York", help="timezone the export's times are in")
     s.add_argument("--out", default="data/my_trades.csv")
     s.set_defaults(fn=cmd_import)
+
+    s = sub.add_parser("review", help="your own trades against your checklist and habits (totals only)")
+    s.add_argument("--trades", default="data/my_trades.csv")
+    s.add_argument("--since", help="only trades entered on or after this date (YYYY-MM-DD, New York)")
+    s.add_argument("--offline", action="store_true", help="use cached candles, do not download")
+    s.set_defaults(fn=cmd_review)
 
     s = sub.add_parser("learn", help="tune the rules to the trades you actually took")
     s.add_argument("--trades", default="data/my_trades.csv")

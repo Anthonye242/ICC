@@ -25,7 +25,9 @@ python -m icc scan --all        # ...including indications and corrections in th
 python -m icc backtest          # replay the rules over ~2 years of hourly candles
 python -m icc validate          # walk-forward, spread, luck and news checks (~4 minutes)
 python -m icc scan --read daily  # the same, reading the ICC on the Daily instead of the 4H
+python -m icc scan --read 1h     # the moves inside the 4H trend (a heads-up, not traded)
 python -m icc check XAUUSD sell  # your pre-trade checklist for one market and direction
+python -m icc review --since 2026-12-01   # your own trades against your checklist and habits
 python -m pytest                # the test suite
 ```
 
@@ -65,6 +67,27 @@ goes back about two years.
 
 Your exports, `data/my_trades.csv` and `reports/` are git-ignored: this repository is
 public and they are your account history. Only `profile.json` (settings) is committed.
+
+### Review your week
+
+```bash
+python -m icc import-trades data/tradingview
+python -m icc review --since 2026-12-01
+```
+
+`review` scores your closed trades, using only candles that had closed before each entry:
+how many of your three checks each trade passed, whether it went with or against the 4H
+trend, how long you held, and days with three or more trades on one market. Results are in
+4H candle ranges, so position size plays no part, and the 24-hour move after each entry is
+shown beside the result to separate your entries from your exits. It gives no verdict on the
+checks until 15 trades sit in both the 3-of-3 and the 1-or-none group. Totals only, printed
+to your terminal.
+
+No export is needed for new trades. In a Claude session with the TradingView connection,
+the paper account's fills can be read directly (read-only) and saved as
+`data/tradingview/paper_executions.csv`; `import-trades` rebuilds the trades from them, adds
+them to what your exports hold and counts every trade once. A fill list has no stop orders,
+so those trades have no R figure.
 
 ## Your pre-trade checklist
 
@@ -130,10 +153,16 @@ agent would have taken while everything was off are all there.
 Two things do run on other people's servers:
 
 - **Alerts:** once created, a TradingView alert runs on TradingView's servers.
-- **An hourly record:** [.github/workflows/icc-scan.yml](.github/workflows/icc-scan.yml) runs
+- **An hourly job:** [.github/workflows/icc-scan.yml](.github/workflows/icc-scan.yml) runs
   the scan and the ledger every hour on GitHub and shows them on each run's Summary page.
   It needs this code on the `main` branch and the repository variable
-  `ICC_ALERTS_ENABLED = true`. Add Telegram or Discord secrets to get entries on your phone.
+  `ICC_ALERTS_ENABLED = true`. Add Telegram or Discord secrets to get entries, exits and
+  pullback heads-ups on your phone. An alert that fails to send is tried again the next hour.
+- **A permanent record:** the same job appends what every read saw that hour to the
+  `agent-events` branch (`python -m icc record`, [icc/forward.py](icc/forward.py)): each
+  signal once, with the time the job first saw it, never rewritten. The ledgers are replays
+  and can change when candles are revised; this record cannot, so it is what any later
+  claim about the agent's results has to be measured on. It holds the agent's signals only.
 
 ## Alerts
 
@@ -239,6 +268,13 @@ filter gave no consistent signal. Five stricter rule options suggested by a seco
 (Astra 6.3) were added, switched off, and tested on months held back from it: none held up.
 Details and numbers: [docs/VALIDATION.md](docs/VALIDATION.md).
 
+So the agent is not being pushed further toward trading for you. Its job is to get you to
+the chart in time (alerts and heads-ups), keep an honest record (the `agent-events` branch),
+and check which of your own habits keep paying (`python -m icc review`). The 1H read
+(`--read 1h`) is part of that: it follows the moves inside a 4H trend, the pullback legs
+and the turns back with the trend, and says which of the two each entry is. It is a prompt
+to look, about two a day across the watchlist, and is recorded but not paper-traded.
+
 ## Good to know
 
 - **Gold and silver candles are futures (GC, SI) from Yahoo Finance**, used as a free
@@ -262,7 +298,10 @@ icc/data.py            candles (Yahoo Finance or CSV), timeframe building
 icc/trades.py          TradingView Paper Trading exports → trades
 icc/learn.py           tuning the rules to your trades
 icc/checklist.py       your pre-trade checklist (market, hours, 1H turned)
-icc/cli.py             scan, check, backtest, paper, validate, import-trades, learn
+icc/review.py          your own trades against the checklist and your habits
+icc/forward.py         the permanent hourly record of what each read saw
+icc/orders.py          the agent's fresh entries as paper-account order tickets (prints only)
+icc/cli.py             scan, check, review, record, orders, backtest, paper, validate, import-trades, learn
 pine/ICC_Alerts.pine   TradingView indicator with alerts
 tests/                 synthetic-data tests, including a no-lookahead check
 ```

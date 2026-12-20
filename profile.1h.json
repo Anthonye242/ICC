@@ -1,0 +1,31 @@
+{
+  "learned_from": {
+    "trades": 158,
+    "within_hours": 4.0,
+    "matched": 24,
+    "expected_by_chance": 14,
+    "note": "ICC read on the 1H, for the moves inside a 4H trend: pullback legs and the turns back with the trend. A heads-up to look at the chart. It lands near the trader's entries more often than chance, but its own entries showed no edge in backtests, so it is recorded and not paper-traded. About two entries a day across the six-market watchlist."
+  },
+  "config": {
+    "bias_tf": "4H",
+    "setup_tf": "1H",
+    "entry_tf": "1H",
+    "bias_swing": 5,
+    "setup_swing": 3,
+    "entry_swing": 2,
+    "break_mode": "wick",
+    "min_retrace": 0.4,
+    "min_pullback_atr": 0.5,
+    "min_correction_bars": 2,
+    "trigger": "either",
+    "stop_mode": "correction",
+    "stop_buffer_atr": 0.1,
+    "tp_mode": "indication",
+    "tp_rr": 5.4,
+    "min_rr": 0.0,
+    "reentries": 0,
+    "bias_filter": "off",
+    "max_setup_bars": 240,
+    "atr_len": 14
+  }
+}

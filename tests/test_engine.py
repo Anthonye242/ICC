@@ -80,6 +80,16 @@ def test_nothing_looks_ahead(break_mode, trigger):
         assert part == [e for e in full if e["time"] <= horizon]
 
 
+def test_the_one_hour_read_does_not_look_ahead():
+    cfg = Config.load("profile.1h.json")
+    df = random_walk()
+    full = run(df, cfg).events
+    assert sum(e["type"] == "entry" for e in full) >= 5
+    for cut in (1203, 2000, 2601):
+        horizon = df.index[cut - 1] + pd.Timedelta(hours=1)
+        assert run(df.iloc[:cut], cfg).events == [e for e in full if e["time"] <= horizon]
+
+
 def test_trade_levels_are_consistent():
     for t in run(random_walk(seed=11), Config(min_rr=0)).trades:
         d = 1 if t["direction"] == "buy" else -1

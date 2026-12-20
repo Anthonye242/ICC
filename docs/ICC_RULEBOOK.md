@@ -156,6 +156,13 @@ Each is a stricter reading of a passage above. None improved results on unseen d
 - `breakeven_at_extreme`: once the indication extreme (the first target) is reached, the stop
   moves to entry and the trade runs on toward the full target. Sci does not state this rule.
 
+## The 1H read (moves inside the trend)
+
+`profile.1h.json` reads the ICC on the 1H and measures each entry against the 4H trend. An
+entry with the 4H trend is the end of a pullback; an entry against it is the pullback leg
+itself. It is a heads-up to look at the chart (`python -m icc scan --read 1h`), recorded but
+not paper-traded: see `docs/VALIDATION.md` section 7.
+
 ## What is not in here yet
 
 - Sci's "Daily & 4H combo" exactly as taught: ICC on the daily chart, entry from the 4H.
