@@ -16,7 +16,26 @@
       "mcp__tradingview__pine_set_source",
       "mcp__tradingview__pine_save",
       "mcp__tradingview__draw_clear",
-      "mcp__tradingview__tab_close"
+      "mcp__tradingview__tab_close",
+      "Bash(git *push* --force*)",
+      "Bash(git *push* -f*)",
+      "Bash(git *push* +*)",
+      "Bash(git *clean* -*f*)",
+      "Bash(find * -delete*)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/ask-before-bulk-delete.mjs\"",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }
