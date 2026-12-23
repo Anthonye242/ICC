@@ -52,3 +52,21 @@ def test_the_command_prints_tickets_and_places_nothing(monkeypatch, capsys):
     assert (t["read"], t["quantity"], t["stop_loss"]) == ("4h", 12, 3822.0)
     cli.main(["orders", "--offline", "--reads", "4h", "--now", "2026-01-05T10:06"])
     assert "quantity" not in json.loads(capsys.readouterr().out)["entries"][0]  # no price yet: no ticket
+
+
+def test_an_entry_the_engine_skipped_for_its_own_open_trade_is_still_offered():
+    # The engine's ledger can be in a trade the paper account never had (opened before the
+    # account existed, or in an hour nobody was placing orders). The account decides.
+    blocked = {**BUY, "type": "skipped", "reason": "already in a trade on this symbol"}
+    too_close = {**BUY, "type": "skipped", "reason": "reward:risk 0.80 is below 1.5"}
+    (p,) = orders.pending("4h", [res(blocked, too_close)], T + pd.Timedelta(minutes=6))
+    assert p["engine_in_trade"] is True and p["side"] == "buy"
+    assert orders.ticket(p, price=3900.0)["quantity"] == 12
+    (plain,) = orders.pending("4h", [res(BUY)], T + pd.Timedelta(minutes=6))
+    assert "engine_in_trade" not in plain
+
+
+def test_the_engine_reports_the_plan_it_skipped_while_in_a_trade():
+    from icc import engine
+    assert engine._reject({"risk": 1.0, "rr": 9.0, "session": "London", "setup_trend": 1}, 1, {"d": 1},
+                          SimpleNamespace(trend=1), engine.Config()) == engine.IN_TRADE

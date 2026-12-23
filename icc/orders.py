@@ -11,6 +11,13 @@ Step 2   python -m icc orders --price XAUUSD=3650.2 --price EURUSD=1.0731
          with the paper feed's current price for each market, prints the ticket: side,
          quantity, stop and target.
 
+The paper account, not the engine, says whether the agent is already in a market. The engine
+replays its own one-trade-at-a-time ledger from candles, and that ledger holds trades from
+before the paper account existed and trades from hours when nobody was placing orders. So an
+entry the engine skipped only because *its* ledger was in a trade is listed too, marked
+`engine_in_trade`; whoever places the ticket first checks the account for an open position in
+that market and leaves it alone if there is one.
+
 The agent's candles are not the paper feed's (gold and silver come from futures, which sit
 above spot), so the stop and target are carried over as a proportion of the entry price, not
 as price levels. Quantity = the cash risked / the stop distance, rounded down.
@@ -21,6 +28,8 @@ import math
 
 import pandas as pd
 
+from .engine import IN_TRADE
+
 FEED = "FXPRO"       # the feed the owner trades on
 RISK_USD = 1000.0    # cash risked per trade (1% of a 100,000 paper account)
 WITHIN_MIN = 70      # act on an entry only this long after its candle closed
@@ -28,17 +37,22 @@ _QTY_STEP = {"crypto": 0.01}  # everything else is traded in whole units
 
 
 def pending(read: str, results: list, now: pd.Timestamp, within_min: float = WITHIN_MIN) -> list[dict]:
-    """This read's entries whose candle closed in the last `within_min` minutes."""
+    """This read's entries whose candle closed in the last `within_min` minutes, including the
+    ones the engine skipped only because its own ledger was already in that market."""
     out = []
     for res in results:
         for e in res.events:
             age = (now - e["time"]).total_seconds() / 60
-            if e["type"] == "entry" and 0 <= age <= within_min:
-                out.append({"read": read, "market": e["symbol"], "symbol": f"{FEED}:{e['symbol']}",
-                            "side": e["direction"], "signal_time": e["time"].isoformat(),
-                            "minutes_ago": round(age), "agent_entry": float(e["entry"]),
-                            "stop_ratio": float(e["stop"] / e["entry"]), "target_ratio": float(e["target"] / e["entry"]),
-                            "rr": round(float(e["rr"]), 2)})
+            blocked = e["type"] == "skipped" and e.get("reason") == IN_TRADE
+            if (e["type"] == "entry" or blocked) and 0 <= age <= within_min:
+                p = {"read": read, "market": e["symbol"], "symbol": f"{FEED}:{e['symbol']}",
+                     "side": e["direction"], "signal_time": e["time"].isoformat(),
+                     "minutes_ago": round(age), "agent_entry": float(e["entry"]),
+                     "stop_ratio": float(e["stop"] / e["entry"]), "target_ratio": float(e["target"] / e["entry"]),
+                     "rr": round(float(e["rr"]), 2)}
+                if blocked:
+                    p["engine_in_trade"] = True
+                out.append(p)
     return out
 
 
