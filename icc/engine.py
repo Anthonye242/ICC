@@ -386,6 +386,10 @@ def _plan(s: Setup, d: int, close: float, entry: TF, setup_tf: TF, bias_tf: TF, 
     }
 
 
+# The last check in `_reject`: an entry skipped for this reason passed every other filter.
+IN_TRADE = "already in a trade on this symbol"
+
+
 def _reject(plan: dict, d: int, trade: dict | None, bias_tf: TF, cfg: Config) -> str | None:
     if plan["risk"] <= 0:
         return "stop is on the wrong side of the entry"
@@ -398,7 +402,7 @@ def _reject(plan: dict, d: int, trade: dict | None, bias_tf: TF, cfg: Config) ->
     if cfg.london_ny_only and plan["session"] not in ("London", "New York"):
         return "outside London and New York sessions"
     if trade is not None:
-        return "already in a trade on this symbol"
+        return IN_TRADE
     return None
 
 
