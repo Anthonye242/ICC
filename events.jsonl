@@ -171,3 +171,4 @@
 {"key": "daily|GBPUSD|exit|2026-12-24T16:00:00+00:00", "read": "daily", "symbol": "GBPUSD", "type": "exit", "time": "2026-12-24T16:00:00+00:00", "direction": "sell", "reason": "stop", "r": -1.0, "first_seen": "2026-12-24T18:39:57.645629+00:00", "late": true, "settings": "631c80e7"}
 {"key": "4h|GBPJPY|correction|2026-12-24T22:00:00+00:00", "read": "4h", "symbol": "GBPJPY", "type": "correction", "time": "2026-12-24T22:00:00+00:00", "direction": "buy", "level": 207.016006, "extreme": 207.600998, "first_seen": "2026-12-24T23:26:07.784774+00:00", "late": false, "settings": "c91f342b"}
 {"type": "revised", "of": "daily|BTCUSD|entry|2026-12-24T06:00:00+00:00", "now": {"stop": 46051.749158, "target": 56526.179548}, "seen": "2026-12-24T23:26:07.784774+00:00"}
+{"type": "revised", "of": "daily|BTCUSD|entry|2026-12-24T06:00:00+00:00", "now": {"stop": 46047.744997, "target": 56547.802018}, "seen": "2026-12-25T05:47:19.669025+00:00"}
