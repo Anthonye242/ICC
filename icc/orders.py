@@ -20,7 +20,15 @@ that market and leaves it alone if there is one.
 
 The agent's candles are not the paper feed's (gold and silver come from futures, which sit
 above spot), so the stop and target are carried over as a proportion of the entry price, not
-as price levels. Quantity = the cash risked / the stop distance, rounded down.
+as price levels.
+
+Quantity = the cash risked / (the stop distance + a fill allowance), rounded down. A market
+order does not fill at the price the ticket was sized on: for forex and bitcoin that price is
+the agent's last candle close, minutes old and from another feed. In the first three paper
+fills the gap was 0.01% to 0.03% of price, and on a stop only 0.05% away that turned a planned
+loss into one and a half times as much. So the size assumes the fill lands `FILL_GAP` worse
+than quoted; a fill at the quoted price then loses a little less than the cash risked. A stop
+closer than the allowance itself is skipped: the fill could land on the wrong side of it.
 """
 from __future__ import annotations
 
@@ -34,6 +42,8 @@ FEED = "FXPRO"       # the feed the owner trades on
 RISK_USD = 1000.0    # cash risked per trade (1% of a 100,000 paper account)
 WITHIN_MIN = 70      # act on an entry only this long after its candle closed
 _QTY_STEP = {"crypto": 0.01}  # everything else is traded in whole units
+FILL_GAP = {"crypto": 0.0015}  # how far from the quoted price a fill may land, as a share of price
+FILL_GAP_DEFAULT = 0.0005      # forex and metals
 
 
 def pending(read: str, results: list, now: pd.Timestamp, within_min: float = WITHIN_MIN) -> list[dict]:
@@ -64,16 +74,23 @@ def ticket(p: dict, price: float, kind: str = "fx", usd_per_point: float = 1.0, 
     """The order for a pending entry, given the paper feed's current `price`.
 
     `usd_per_point`: what one unit earns in US dollars when price moves by 1 (1 for markets
-    quoted in dollars; 1 / USDJPY for a pair quoted in yen)."""
+    quoted in dollars; 1 / USDJPY for a pair quoted in yen).
+
+    `risk_usd` is the loss at the stop if the order fills at `price`; `risk_usd_worst` is the
+    loss if it fills the whole allowance worse, and is what `risk_usd` (the argument) caps."""
     nd = _decimals(price)
     stop, target = round(price * p["stop_ratio"], nd), round(price * p["target_ratio"], nd)
     d = 1 if p["side"] == "buy" else -1
-    risk_per_unit = d * (price - stop) * usd_per_point
-    if risk_per_unit <= 0 or d * (target - price) <= 0:
+    dist = d * (price - stop)
+    if dist <= 0 or d * (target - price) <= 0:
         return {**p, "skip": "the stop or target is on the wrong side of the current price"}
+    gap = price * FILL_GAP.get(kind, FILL_GAP_DEFAULT)
+    if dist <= gap:
+        return {**p, "skip": "the stop is closer to the price than a market fill can be trusted to land"}
     step = _QTY_STEP.get(kind, 1.0)
-    qty = math.floor(risk_usd / risk_per_unit / step + 1e-9) * step
+    qty = math.floor(risk_usd / ((dist + gap) * usd_per_point) / step + 1e-9) * step
     if qty <= 0:
         return {**p, "skip": "the stop is too far away for this risk"}
     return {**p, "type": "market", "price_used": price, "quantity": round(qty, 2), "stop_loss": stop,
-            "take_profit": target, "risk_usd": round(qty * risk_per_unit, 2)}
+            "take_profit": target, "risk_usd": round(qty * dist * usd_per_point, 2),
+            "risk_usd_worst": round(qty * (dist + gap) * usd_per_point, 2)}
