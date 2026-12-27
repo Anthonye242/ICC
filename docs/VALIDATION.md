@@ -183,6 +183,82 @@ they go with the 4H trend ("the pullback looks finished") or against it ("a pull
 smaller and faster"). It is written to the permanent record from the day that starts, and
 it is not paper-traded and not in the hourly summary.
 
+## 8. Stops, targets and win rate: the win rate is a dial, not a measure of quality
+
+Earlier sections changed how entries are found. This one keeps the entries and changes what
+happens after them: every entry candidate of each read (the engine's entries plus the ones it
+skipped only because its own ledger was in a trade) was replayed under other stops and
+targets, one trade per market at a time, after spread. `python -m experiments.exits`.
+
+Entries before 1 April 2026, 4H read (716 candidates):
+
+| Stop | Target 1R | 2R | 3R | 5.4R | Indication extreme |
+|---|---|---|---|---|---|
+| Today's (beyond the pullback) | 48% won, -0.10R | 33%, -0.08R | 26%, -0.03R | 17%, -0.00R | 51%, -0.12R |
+| Pullback + 0.5 x 1H ATR | 49%, -0.05R | 36%, +0.03R | 28%, +0.07R | 18%, +0.10R | 56%, -0.08R |
+| 2 x 4H ATR from entry | 51%, -0.01R | 33%, -0.03R | 25%, -0.02R | 18%, +0.10R | 67%, -0.07R |
+| Beyond the creator | 49%, -0.03R | 33%, -0.05R | 28%, -0.04R | 20%, -0.09R | 73%, -0.07R |
+
+- **The win rate follows the target.** A 1R target wins about half the time, 2R a third, 3R a
+  quarter, 5.4R one in six. Those are the rates a coin flip gives at each reward:risk, and the
+  average stays near zero in every cell. A higher win rate here is a different shape of the
+  same result, not a better strategy.
+- **The target as taught loses with these entries.** Taking profit at the indication extreme
+  wins 51% to 73% of the time and is negative under every stop (0 or 1 of 6 markets positive).
+  On a 1H close the entry is already most of the way to that level, so the reward is too small
+  for the risk.
+- **A slightly wider stop looked better** with the 5.4R target (+0.10R, both halves positive),
+  but that is under one standard error with about 400 trades.
+- The Daily read was positive in most cells before April 2026 (up to +0.19R) and
+  negative on the later months under every exit read there.
+
+Written down before reading entries from 1 April 2026 on: a stop of 2 x 4H ATR with a 1R or
+2R target should win at least 45% / 33% of the time and average no more than 0.05R below
+today's rules, on both reads.
+
+| Entries from April 2026 | 4H read | Daily read |
+|---|---|---|
+| Today's rules | 19% won, +0.08R (215), range -0.22 to +0.41 | 19%, -0.04R (83), range -0.49 to +0.45 |
+| Stop 2 x 4H ATR, target 1R | 53% won, +0.04R (230), range -0.09 to +0.17 | 47%, -0.07R (122), range -0.25 to +0.10 |
+| Stop 2 x 4H ATR, target 2R | 34% won, -0.02R (172) | 33%, -0.06R (110) |
+| Today's stop, target at the extreme | 56% won, -0.03R (291) | 59%, -0.08R (128) |
+
+- The win rates came out as predicted. The 1R version stayed within 0.05R of today's rules on
+  both reads; the 2R version did not on the 4H read. Every range includes zero.
+- What the 1R version does offer: the same break-even result with a win rate near 50%, a range
+  less than half as wide (so a forward test settles sooner), and a stop far enough away that
+  spread and fill gaps stop mattering. It is not an edge.
+
+**Which entries do better** (`python -m experiments.entry_features`, entries before April
+2026): eleven features of each entry were set against the move over the next 72 hours and a
+neutral trade. Tested: how many earlier swing points sat at the broken level ("strong
+level"), how directional the last four days were, the size of the indication leg, pullback
+depth, stop distance, pullback duration, trend agreement, volatility, distance from the
+20-day average, position in the 20-day range, distance to the creator. Level strength and
+trendiness showed nothing (p above 0.1 on both reads). The two with p near 0.02 on the 4H read (wider
+structural stop, farther from the creator) point the other way on the Daily read. With 44
+comparisons that is what luck gives.
+
+**The method as taught, on 15-minute entries** (`python -m experiments.taught_15m`). A review
+of public summaries of the course (secondary sources; the videos themselves could not be
+read) says the entry is taken on the 15m or 5m after the 1H setup, the break is a candle body
+close, the stop sits just beyond the pullback and the target is structural, about 1:3. Yahoo
+keeps 60 days of 15-minute candles, so the long test is bitcoin only (two years, Binance):
+
+| Variant | Bitcoin, 2 years | Other five markets, 60 days |
+|---|---|---|
+| 1H setup, 15m entry, target at the extreme | 43% won, +0.12R (212), range -0.07 to +0.31, both halves positive | 34%, -0.20R (65) |
+| the same, London/New York only, 4H not opposing | 49%, +0.37R (75), halves -0.07 / +0.80 | 30%, -0.32R (27) |
+| 4H setup, 15m entry, target at the extreme | 31%, -0.21R (98) | 60%, +0.69R (20) |
+| 4H setup, 1H entry (today's timeframes), same rules | 31%, -0.26R (49) | 55%, +0.58R (11) |
+
+The two samples disagree, and the larger one covers one market. A lead for the forward
+record, not a result.
+
+What was done with it: nothing changed in the profile, the indicator or the paper test. The
+permanent record stores each entry's price, so the wide-stop 1R exit can be scored on the
+same forward entries as today's rules when the paper test is reviewed.
+
 From here on, results are measured on the permanent record (`icc/forward.py`, the
 `agent-events` branch), because the held-back months were used in section 5 and the paper
 ledgers are replays that can change when candles are revised.
