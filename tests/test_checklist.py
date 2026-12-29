@@ -5,6 +5,7 @@ from tests.helpers import random_walk
 
 NY_10AM = pd.Timestamp("2026-01-06 15:00", tz="UTC")   # 10:00 New York, New York session
 NY_9PM = pd.Timestamp("2026-01-07 02:00", tz="UTC")    # 21:00 New York, evening
+NY_7PM = pd.Timestamp("2026-01-07 00:00", tz="UTC")    # 19:00 New York, inside the weakest window
 
 
 def state(symbol="XAUUSD", trend_1h=-1, price=95.0, setup=None):
@@ -29,6 +30,27 @@ def test_each_check_can_fail_on_its_own():
     assert not checklist.checks(state(trend_1h=1), "sell", "1H")["turned_ok"]
     late = checklist.checks(state(), "sell", "1H", when=NY_9PM)
     assert not late["hours_ok"] and late["session"] == "Asia" and late["passed"] == 2
+
+
+def test_the_weakest_evening_hours_are_named_without_changing_the_score():
+    c = checklist.checks(state(), "sell", "1H", when=NY_7PM)
+    assert c["evening"] and not c["hours_ok"] and c["passed"] == 2
+    assert "6-9pm New York (your weakest hours)" in checklist.one_line(c)
+    assert "[NOTE] 6pm to 9pm New York" in checklist.describe(c, "4H")
+    for other in (NY_10AM, NY_9PM):  # the window runs from 6pm up to, not including, 9pm
+        c = checklist.checks(state(), "sell", "1H", when=other)
+        assert not c["evening"] and "6pm to 9pm" not in checklist.describe(c, "4H")
+    e = {"symbol": "XAUUSD", "direction": "sell", "time": NY_7PM, "session": "Asia", "entry_trend": -1}
+    assert "6-9pm New York (your weakest hours)" in checklist.one_line(checklist.entry_checks(e))
+
+
+def test_timing_says_whether_the_setup_is_in_its_pullback_or_already_triggered():
+    c = checklist.checks(state(setup=SELL_SETUP), "sell", "1H")
+    assert c["stage"] == "pullback" and "still in its pullback" in checklist.describe(c, "4H")
+    c = checklist.checks(state(setup={**SELL_SETUP, "phase": "entered"}), "sell", "1H")
+    assert c["stage"] == "triggered" and "has already triggered" in checklist.describe(c, "4H")
+    c = checklist.checks(state(), "sell", "1H")
+    assert c["stage"] is None and "timing" not in checklist.describe(c, "4H")
 
 
 def test_dead_setup_is_described_in_words():

@@ -51,7 +51,8 @@ def score(trades: pd.DataFrame, cfg: Config, refresh: bool) -> pd.DataFrame:
         after = df[(df.index + step > r.entry_time) & (df.index + step <= r.entry_time + pd.Timedelta(hours=24))]
         full_day = len(after) and after.index[-1] + step >= r.entry_time + pd.Timedelta(hours=20)
         rows.append({
-            **{k: c[k] for k in ("market_ok", "turned_ok", "hours_ok", "passed")},
+            **{k: c[k] for k in ("market_ok", "turned_ok", "hours_ok", "passed", "evening")},
+            "stage": c["stage"] or "none",
             "instrument": r.instrument, "day": r.entry_time.tz_convert("America/New_York").date(),
             "with_trend": st["trend"].get(cfg.setup_tf) == d,
             "hold_h": (r.exit_time - r.entry_time).total_seconds() / 3600 if pd.notna(r.exit_time) else float("nan"),
@@ -91,6 +92,11 @@ def report(R: pd.DataFrame, cfg: Config, since: str | None = None) -> str:
           "", "How long you held (short holds include trades stopped out quickly):",
           _line(R[R.hold_h < 4], "under 4 hours"), _line(R[(R.hold_h >= 4) & (R.hold_h < 12)], "4 to 12 hours"),
           _line(R[R.hold_h >= 12], "12 hours or longer")]
+    L += ["", "Two notes to watch (found on trades up to December 2026, so only later trades can confirm them):",
+          _line(R[R.evening], "6pm to 9pm New York entries"), _line(R[~R.evening], "all other hours"),
+          _line(R[R.stage == checklist.PULLBACK], f"{tf} setup still in its pullback"),
+          _line(R[R.stage == checklist.TRIGGERED], f"{tf} continuation already triggered"),
+          _line(R[R.stage == "none"], f"no live {tf} setup your way")]
     per_day = R.groupby(["instrument", "day"])["result"].transform("size")
     busy = R[per_day >= BUSY]
     days = busy.groupby(["instrument", "day"]).ngroups

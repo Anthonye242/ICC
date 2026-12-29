@@ -1,6 +1,9 @@
 """Stops and exits: every entry candidate of a read, replayed under other stops and targets.
 
     python -m experiments.exits            (uses the cached hourly candles)
+    python -m experiments.exits --since 2026-12-21 --refresh
+                                           (only the written-down exits, on entries from that
+                                            day: the paper test's entries under both exits)
 
 Candidates are the engine's entries plus the ones it skipped only because its own ledger was
 in a trade. Each stop/target pair is simulated on the 1H candles after the entry (stop first
@@ -10,17 +13,21 @@ of the variant's own risk, after spread.
 Entries before 1 April 2026 were used to look around (the full table). Two variants and two
 comparisons were then written down and read once on the later months (the short table).
 """
+import argparse
+
 import numpy as np
 import pandas as pd
 from icc import cli, engine, validate
 from icc.config import Config, resolve, DEFAULT_WATCHLIST
-from icc.data import CACHE_DIR, load_csv
+from icc.data import CACHE_DIR, get_candles, load_csv
 
 END = pd.Timestamp("2026-04-01", tz="UTC")   # discovery before, check after
 HORIZON = 24 * 60                             # bars: a trade still open after this is marked to market
 
 
-def candles():
+def candles(refresh=False):
+    if refresh:
+        return {s: get_candles(resolve(s), "1H", refresh=True) for s in DEFAULT_WATCHLIST}
     return {s: load_csv(CACHE_DIR / f"{s}_1H.csv") for s in DEFAULT_WATCHLIST}
 
 
@@ -159,8 +166,26 @@ CHECKED = (("today: structural stop, 5.4R", "base", "5.4R"), ("stop 2 x 4H ATR, 
            ("stop 2 x 4H ATR, target 2R", "atr2.0", "2R"), ("today's stop, target = indication extreme", "base", "ext"))
 
 
+def since(day: str, refresh: bool) -> None:
+    """The written-down exits on entries from `day` on: too few trades to judge, enough to compare."""
+    C, start = candles(refresh), pd.Timestamp(day, tz="UTC")
+    for read in ("4h", "daily"):
+        cand = candidates(read, C)
+        print(f"\n===== {read} read: entries from {start:%d %b %Y} (candles to {max(df.index[-1] for df in C.values()):%d %b %H:%M} UTC) =====")
+        for label, sm, tm in CHECKED:
+            t = run_variant(cand, C, sm, tm)
+            g = t[t.time >= start]
+            print(fmt(label[:34], stats(g)) if len(g) else f"{label[:34]:<34} no trades")
+
+
 def main() -> None:
-    C = candles()
+    p = argparse.ArgumentParser()
+    p.add_argument("--since", help="only the written-down exits, on entries from this day (UTC)")
+    p.add_argument("--refresh", action="store_true", help="download the latest candles first")
+    a = p.parse_args()
+    if a.since:
+        return since(a.since, a.refresh)
+    C = candles(a.refresh)
     for read in ("4h", "daily"):
         cand = candidates(read, C)
         print(f"\n===== {read} read: {len(cand)} candidates, {(cand.time < END).sum()} before {END:%d %b %Y} =====")

@@ -255,9 +255,9 @@ keeps 60 days of 15-minute candles, so the long test is bitcoin only (two years,
 The two samples disagree, and the larger one covers one market. A lead for the forward
 record, not a result.
 
-What was done with it: nothing changed in the profile, the indicator or the paper test. The
-permanent record stores each entry's price, so the wide-stop 1R exit can be scored on the
-same forward entries as today's rules when the paper test is reviewed.
+What was done with it: nothing changed in the profile, the indicator or the paper test. When
+the paper test is reviewed, `python -m experiments.exits --since 2026-12-21 --refresh` scores
+the test's own entries under today's exit and the wide-stop 1R exit side by side.
 
 From here on, results are measured on the permanent record (`icc/forward.py`, the
 `agent-events` branch), because the held-back months were used in section 5 and the paper
