@@ -107,6 +107,15 @@ Three checks, from a review of your own trades:
 It also shows the 4H setup in that direction (indication level, extreme, creator) and where
 price sits between the creator and the extreme. `--read daily` shows the Daily setup instead.
 
+Two notes follow the checks. They do not change the score:
+
+- **6pm to 9pm New York:** your weakest three hours. Alerts and `scan` name them too.
+- **Timing:** whether the setup is still in its pullback (your better moment) or its
+  continuation has already triggered (your record is weaker on entries taken after that).
+
+Both came from slicing the same trades many ways, so treat them as things to watch.
+`python -m icc review --since <date>` counts them on your newer trades.
+
 The same checks appear in two other places: `scan` lists them for every setup that is in its
 correction, marking those where all three pass, and every entry alert ends with a line such as
 `your checks 3/3: market ok, 1H turned your way, New York hours`.
@@ -302,6 +311,7 @@ icc/review.py          your own trades against the checklist and your habits
 icc/forward.py         the permanent hourly record of what each read saw
 icc/orders.py          the agent's fresh entries as paper-account order tickets (prints only)
 icc/cli.py             scan, check, review, record, orders, backtest, paper, validate, import-trades, learn
+experiments/           the studies behind docs/VALIDATION.md (exits, entry features, 15m entries, ...)
 pine/ICC_Alerts.pine   TradingView indicator with alerts
 tests/                 synthetic-data tests, including a no-lookahead check
 ```
